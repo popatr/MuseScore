@@ -491,7 +491,8 @@ void PlaybackModel::updateContext(const track_idx_t trackFrom, const track_idx_t
         }
 
         muse::mpe::DynamicAutomationLayers dynamics = m_playbackCtx->dynamicLevelLayers(trackRange.startTrack, trackRange.endTrack);
-        PracticeEmphasis::applyToDynamics(m_score, dynamics, emphasizedVoices);
+        PracticeEmphasis::applyToDynamics(m_score, dynamics, emphasizedVoices,
+                                          trackRange.startTrack, trackRange.endTrack);
 
         const PartData data {
             dynamics,

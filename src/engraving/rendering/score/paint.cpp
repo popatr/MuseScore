@@ -25,6 +25,7 @@
 #include "dom/score.h"
 #include "dom/page.h"
 #include "dom/engravingitem.h"
+#include "playback/practiceemphasisdata.h"
 
 #include "tdraw.h"
 #include "debugpaint.h"
@@ -236,7 +237,7 @@ void Paint::paintItems(Painter& painter, const std::vector<EngravingItem*>& item
     TRACEFUNC;
     std::vector<EngravingItem*> sortedItems(items.begin(), items.end());
 
-    std::sort(sortedItems.begin(), sortedItems.end(), mu::engraving::elementLessThan);
+    std::sort(sortedItems.begin(), sortedItems.end(), PracticeEmphasisData::paintItemsLessThan);
 
     for (const EngravingItem* item : sortedItems) {
         if (!item->isInteractionAvailable()) {
