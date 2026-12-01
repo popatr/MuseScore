@@ -21,6 +21,7 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <utility>
 #include <vector>
 
@@ -49,5 +50,7 @@ public:
     static void applyToDynamics(const Score* score, muse::mpe::DynamicAutomationLayers& layers);
     static void applyToDynamics(const Score* score, muse::mpe::DynamicAutomationLayers& layers,
                                 const std::vector<VoiceKey>& emphasizedVoices);
+    static void applyToDynamics(const Score* score, muse::mpe::DynamicAutomationLayers& layers,
+                                const std::vector<VoiceKey>& emphasizedVoices, size_t trackFrom, size_t trackTo);
 };
 }

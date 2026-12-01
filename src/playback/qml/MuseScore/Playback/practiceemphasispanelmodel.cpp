@@ -55,9 +55,9 @@ int displayedMeasureNumber(const MeasureBase* measureBase)
 
 std::vector<PracticeEmphasisData::PartRule> visibleParts(const MasterScore* master)
 {
-    const int staves = master ? static_cast<int>(master->nstaves()) : 2;
-    std::vector<PracticeEmphasisData::PartRule> result = PracticeEmphasisData::templatesForStaffCount(staves);
+    std::vector<PracticeEmphasisData::PartRule> result = PracticeEmphasisData::templatesForScore(master);
     if (!master) {
+        result = PracticeEmphasisData::templatesForStaffCount(2);
         return result;
     }
 
@@ -66,7 +66,12 @@ std::vector<PracticeEmphasisData::PartRule> visibleParts(const MasterScore* mast
         seen.insert(part.id);
         for (const PracticeEmphasisData::PartRule& existing : master->practiceEmphasis().document().parts) {
             if (existing.id == part.id) {
-                part = existing;
+                part.selected = existing.selected;
+                part.name = existing.name;
+                part.parentId = existing.parentId;
+                part.added = existing.added;
+                part.removed = existing.removed;
+                part.builtin = existing.builtin;
                 break;
             }
         }

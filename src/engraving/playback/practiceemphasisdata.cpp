@@ -33,11 +33,13 @@
 #include "dom/engravingitem.h"
 #include "dom/masterscore.h"
 #include "dom/measure.h"
+#include "dom/mscore.h"
 #include "dom/note.h"
 #include "dom/score.h"
 #include "dom/segment.h"
 #include "dom/staff.h"
 #include "dom/tie.h"
+#include "types/types.h"
 
 #include "editing/editpracticeemphasis.h"
 #include "editing/transaction/undostack.h"
@@ -73,6 +75,10 @@ const char* roleToString(PracticeEmphasisData::Role role)
         return "any";
     case PracticeEmphasisData::Role::Lower:
         return "lower";
+    case PracticeEmphasisData::Role::StaffTop:
+        return "stafftop";
+    case PracticeEmphasisData::Role::StaffLower:
+        return "stafflower";
     case PracticeEmphasisData::Role::Top:
         break;
     }
@@ -87,7 +93,84 @@ PracticeEmphasisData::Role roleFromString(const muse::String& text)
     if (text == u"any") {
         return PracticeEmphasisData::Role::Any;
     }
+    if (text == u"stafftop") {
+        return PracticeEmphasisData::Role::StaffTop;
+    }
+    if (text == u"stafflower") {
+        return PracticeEmphasisData::Role::StaffLower;
+    }
     return PracticeEmphasisData::Role::Top;
+}
+
+bool isTenorClefFamily(ClefType type)
+{
+    switch (type) {
+    case ClefType::G8_VB:
+    case ClefType::G8_VB_O:
+    case ClefType::G8_VB_P:
+    case ClefType::G8_VB_C:
+    case ClefType::C4:
+    case ClefType::C4_8VB:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool isBassClefFamily(ClefType type)
+{
+    switch (type) {
+    case ClefType::F:
+    case ClefType::F15_MB:
+    case ClefType::F8_VB:
+    case ClefType::F_8VA:
+    case ClefType::F_15MA:
+    case ClefType::F_B:
+    case ClefType::F_C:
+    case ClefType::F_F18C:
+    case ClefType::F_19C:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool staffClefMatches(const Staff* staff, bool (*pred)(ClefType))
+{
+    if (!staff || !pred) {
+        return false;
+    }
+    return pred(staff->clef(Fraction(0, 1))) || pred(staff->defaultClefType().concertClef);
+}
+
+bool staffHasSoundingVoices(const Note* note, int minVoices)
+{
+    const Measure* measure = note ? note->findMeasure() : nullptr;
+    if (!measure || minVoices <= 1) {
+        return minVoices <= 1;
+    }
+
+    const staff_idx_t staff = note->staffIdx();
+    int sounding = 0;
+    for (voice_idx_t voice = 0; voice < VOICES; ++voice) {
+        const track_idx_t track = staff2track(staff, voice);
+        bool found = false;
+        for (Segment* segment = measure->first(SegmentType::ChordRest); segment;
+             segment = segment->next(SegmentType::ChordRest)) {
+            const EngravingItem* element = segment->element(track);
+            if (element && element->isChord() && !toChord(element)->notes().empty()) {
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            ++sounding;
+            if (sounding >= minVoices) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 int displayedMeasureNumber(const Measure* measure)
@@ -263,12 +346,15 @@ Note* writableMasterNote(Note* note)
     return const_cast<Note*>(masterNote(note));
 }
 
-const std::vector<PracticeEmphasisData::PartRule>& cachedTemplates(int staffCount)
+const std::vector<PracticeEmphasisData::PartRule>& cachedTemplatesForScore(const Score* score)
 {
     static std::unordered_map<int, std::vector<PracticeEmphasisData::PartRule> > cache;
-    auto it = cache.find(staffCount);
+    const int staves = score ? static_cast<int>(score->nstaves()) : 0;
+    const int layout = static_cast<int>(PracticeEmphasisData::choirLayout(score));
+    const int key = (staves << 8) | layout;
+    auto it = cache.find(key);
     if (it == cache.end()) {
-        it = cache.emplace(staffCount, PracticeEmphasisData::templatesForStaffCount(staffCount)).first;
+        it = cache.emplace(key, PracticeEmphasisData::templatesForScore(score)).first;
     }
     return it->second;
 }
@@ -353,6 +439,46 @@ std::vector<PracticeEmphasisData::PartRule> PracticeEmphasisData::templatesForSt
     parts.push_back(makePart("T2", "2nd tenor", 1, 0, Role::Lower));
     parts.push_back(makePart("B1", "1st bass", 1, 1, Role::Top));
     parts.push_back(makePart("B2", "2nd bass", 1, 1, Role::Lower));
+    return parts;
+}
+
+PracticeEmphasisData::ChoirLayout PracticeEmphasisData::choirLayout(const Score* score)
+{
+    const int staves = score ? static_cast<int>(score->nstaves()) : 0;
+    if (staves <= 0) {
+        return ChoirLayout::None;
+    }
+    if (staves == 1) {
+        return ChoirLayout::OneStaff;
+    }
+    if (staves >= 4) {
+        return ChoirLayout::Open;
+    }
+    if (staves == 2 && score
+        && staffClefMatches(score->staff(0), isTenorClefFamily)
+        && staffClefMatches(score->staff(1), isBassClefFamily)) {
+        return ChoirLayout::ClosedTtbb;
+    }
+    return ChoirLayout::ClosedSatb;
+}
+
+std::vector<PracticeEmphasisData::PartRule> PracticeEmphasisData::templatesForScore(const Score* score)
+{
+    if (choirLayout(score) != ChoirLayout::ClosedTtbb) {
+        return templatesForStaffCount(score ? static_cast<int>(score->nstaves()) : 0);
+    }
+
+    // Closed TTBB: tenor clef + bass clef. T1/T2 live on staff 0, B1/B2 on staff 1.
+    // S/A keep ids for the panel but point past nstaves so they cannot steal tenor notes.
+    std::vector<PartRule> parts;
+    parts.push_back(makePart("S1", "1st soprano", 2, 0, Role::Top));
+    parts.push_back(makePart("S2", "2nd soprano", 2, 0, Role::Lower));
+    parts.push_back(makePart("A1", "1st alto", 2, 1, Role::Top));
+    parts.push_back(makePart("A2", "2nd alto", 2, 1, Role::Lower));
+    parts.push_back(makePart("T1", "1st tenor", 0, 0, Role::StaffTop));
+    parts.push_back(makePart("T2", "2nd tenor", 0, 1, Role::StaffLower));
+    parts.push_back(makePart("B1", "1st bass", 1, 0, Role::StaffTop));
+    parts.push_back(makePart("B2", "2nd bass", 1, 1, Role::StaffLower));
     return parts;
 }
 
@@ -579,7 +705,9 @@ void PracticeEmphasisData::bindStaffEid(const Score* score, PartRule& part) cons
             staff->assignNewEID();
         }
         part.staffEid = staff->eid().toStdString();
+        return;
     }
+    part.staffEid.clear();
 }
 
 PracticeEmphasisData::PartRule* PracticeEmphasisData::ensurePart(const Score* score, const std::string& id)
@@ -588,13 +716,28 @@ PracticeEmphasisData::PartRule* PracticeEmphasisData::ensurePart(const Score* sc
         return nullptr;
     }
     if (PartRule* existing = findPart(id)) {
+        const PartRule aligned = alignedBuiltin(score, *existing);
+        if (aligned.staffIndex != existing->staffIndex
+            || aligned.voice != existing->voice
+            || aligned.role != existing->role
+            || aligned.staffEid != existing->staffEid) {
+            existing->staffIndex = aligned.staffIndex;
+            existing->voice = aligned.voice;
+            existing->role = aligned.role;
+            existing->staffEid = aligned.staffEid;
+            if (score && score->staff(static_cast<staff_idx_t>(existing->staffIndex))) {
+                bindStaffEid(score, *existing);
+            } else {
+                existing->staffEid.clear();
+            }
+        }
         return existing;
     }
     if (!score) {
         return nullptr;
     }
 
-    const std::vector<PartRule> templates = templatesForStaffCount(static_cast<int>(score->nstaves()));
+    const std::vector<PartRule> templates = templatesForScore(score);
     for (const PartRule& candidate : templates) {
         if (candidate.id != id) {
             continue;
@@ -609,13 +752,12 @@ PracticeEmphasisData::PartRule* PracticeEmphasisData::ensurePart(const Score* sc
 
 std::vector<PracticeEmphasisData::PartRule> PracticeEmphasisData::visibleParts(const Score* score) const
 {
-    const int staves = score ? static_cast<int>(score->nstaves()) : 0;
-    std::vector<PartRule> result = templatesForStaffCount(staves);
+    std::vector<PartRule> result = templatesForScore(score);
     std::unordered_set<std::string> seen;
     for (PartRule& part : result) {
         seen.insert(part.id);
         if (const PartRule* existing = findPart(part.id)) {
-            part = *existing;
+            part = alignedBuiltin(score, *existing);
         }
     }
     for (const PartRule& part : m_document.parts) {
@@ -634,7 +776,7 @@ const PracticeEmphasisData::PartRule* PracticeEmphasisData::resolvePart(const Sc
     if (!score || id.empty()) {
         return nullptr;
     }
-    for (const PartRule& candidate : cachedTemplates(static_cast<int>(score->nstaves()))) {
+    for (const PartRule& candidate : cachedTemplatesForScore(score)) {
         if (candidate.id == id) {
             return &candidate;
         }
@@ -875,7 +1017,7 @@ int PracticeEmphasisData::sourceStaffIndex(const Score* score, const PartRule& p
         return -1;
     }
     if (part.builtin) {
-        return resolvedStaffIndex(score, part);
+        return resolvedStaffIndex(score, alignedBuiltin(score, part));
     }
     if (part.parentId.empty()) {
         return -1;
@@ -886,16 +1028,48 @@ int PracticeEmphasisData::sourceStaffIndex(const Score* score, const PartRule& p
     return -1;
 }
 
+PracticeEmphasisData::PartRule PracticeEmphasisData::alignedBuiltin(const Score* score, const PartRule& part) const
+{
+    PartRule result = part;
+    if (!part.builtin || !score) {
+        return result;
+    }
+
+    const PartRule* tmpl = findRuleById(cachedTemplatesForScore(score), part.id);
+    if (!tmpl) {
+        return result;
+    }
+
+    const bool samePlace = result.staffIndex == tmpl->staffIndex && result.voice == tmpl->voice;
+    result.staffIndex = tmpl->staffIndex;
+    result.voice = tmpl->voice;
+    result.role = tmpl->role;
+    if (!samePlace) {
+        result.staffEid.clear();
+        if (const Staff* staff = score->staff(static_cast<staff_idx_t>(result.staffIndex))) {
+            if (staff->eid().isValid()) {
+                result.staffEid = staff->eid().toStdString();
+            }
+        }
+    }
+    return result;
+}
+
 bool PracticeEmphasisData::ruleMatches(const Note* note, const PartRule& part) const
 {
     if (!note || !note->chord() || !part.builtin) {
         return false;
     }
-    if (static_cast<int>(note->voice()) != part.voice) {
-        return false;
-    }
     if (static_cast<int>(note->staffIdx()) != resolvedStaffIndex(note->score(), part)) {
         return false;
+    }
+
+    const bool staffRole = part.role == Role::StaffTop || part.role == Role::StaffLower;
+    const bool multiVoice = staffRole && staffHasSoundingVoices(note, 2);
+    if (!staffRole || multiVoice) {
+        if (static_cast<int>(note->voice()) != part.voice) {
+            return false;
+        }
     }
 
     const Measure* measure = note->findMeasure();
@@ -917,6 +1091,16 @@ bool PracticeEmphasisData::ruleMatches(const Note* note, const PartRule& part) c
         return shared || top;
     case Role::Lower:
         return shared || !top;
+    case Role::StaffTop:
+        if (multiVoice) {
+            return true;
+        }
+        return shared || top;
+    case Role::StaffLower:
+        if (multiVoice) {
+            return true;
+        }
+        return shared || !top;
     }
     return false;
 }
@@ -925,7 +1109,8 @@ bool PracticeEmphasisData::baseContains(const PartRule& part, const Note* note, 
 {
     if (!part.parentId.empty()) {
         if (const PartRule* parent = resolvePart(note ? note->score() : nullptr, part.parentId)) {
-            return partContains(*parent, note, visiting);
+            const PartRule effective = alignedBuiltin(note ? note->score() : nullptr, *parent);
+            return partContains(effective, note, visiting);
         }
         return false;
     }
@@ -966,8 +1151,9 @@ bool PracticeEmphasisData::partContains(const Note* note, const std::string& par
     if (!part) {
         return false;
     }
+    const PartRule effective = alignedBuiltin(note->score(), *part);
     std::unordered_set<std::string> visiting;
-    return partContains(*part, note, visiting);
+    return partContains(effective, note, visiting);
 }
 
 bool PracticeEmphasisData::isInCheckedUnion(const Note* note) const
@@ -979,8 +1165,9 @@ bool PracticeEmphasisData::isInCheckedUnion(const Note* note) const
         if (!part.selected) {
             continue;
         }
+        const PartRule effective = alignedBuiltin(note->score(), part);
         std::unordered_set<std::string> visiting;
-        if (partContains(part, note, visiting)) {
+        if (partContains(effective, note, visiting)) {
             return true;
         }
     }
@@ -1062,7 +1249,7 @@ std::string PracticeEmphasisData::choosePartForStaff(const Score* score, int sta
         if (part.id == currentId) {
             currentMatches = true;
         }
-        if (topId.empty() && part.builtin && part.role == Role::Top) {
+        if (topId.empty() && part.builtin && (part.role == Role::Top || part.role == Role::StaffTop)) {
             topId = part.id;
         }
     }
@@ -1391,4 +1578,45 @@ void PracticeEmphasisData::notifyListeners(bool nonUndoable)
     if (nonUndoable) {
         m_nonUndoableChanged.send();
     }
+}
+
+int PracticeEmphasisData::highlightPaintRank(const EngravingItem* item)
+{
+    if (!item || !item->isNote()) {
+        return 0;
+    }
+
+    const Note* note = toNote(item);
+    const MasterScore* master = note->score() ? note->score()->masterScore() : nullptr;
+    if (!master) {
+        return 0;
+    }
+
+    const PracticeEmphasisData& data = master->practiceEmphasis();
+    if (!data.document().emphasisMode) {
+        return 0;
+    }
+
+    switch (data.noteHighlight(note)) {
+    case Highlight::Edited:
+    case Highlight::EditedAdded:
+        return 2;
+    case Highlight::OtherLoud:
+        return 1;
+    case Highlight::None:
+        break;
+    }
+    return 0;
+}
+
+bool PracticeEmphasisData::paintItemsLessThan(const EngravingItem* a, const EngravingItem* b)
+{
+    if (a && b && a->z() == b->z()) {
+        const int rankA = highlightPaintRank(a);
+        const int rankB = highlightPaintRank(b);
+        if (rankA != rankB) {
+            return rankA < rankB;
+        }
+    }
+    return elementLessThan(a, b);
 }

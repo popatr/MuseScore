@@ -31,6 +31,7 @@
 #include "global/types/translatablestring.h"
 
 namespace mu::engraving {
+class EngravingItem;
 class Measure;
 class Note;
 class Score;
@@ -54,7 +55,19 @@ public:
     enum class Role {
         Any,
         Top,
-        Lower
+        Lower,
+        // Closed TTBB: the whole voice when the staff has 2+ sounding voices,
+        // otherwise the top or lower noteheads of a one-voice chord.
+        StaffTop,
+        StaffLower
+    };
+
+    enum class ChoirLayout {
+        None,
+        OneStaff,
+        ClosedSatb,
+        ClosedTtbb,
+        Open
     };
 
     // EditedAdded uses the same note color as Edited. NotationPainting draws a
@@ -99,6 +112,13 @@ public:
     };
 
     static std::vector<PartRule> templatesForStaffCount(int staffCount);
+    static ChoirLayout choirLayout(const Score* score);
+    static std::vector<PartRule> templatesForScore(const Score* score);
+
+    //! Paint later (higher rank) so emphasized unison noteheads are not covered
+    //! by an unemphasized note on a later voice. Falls back to elementLessThan.
+    static int highlightPaintRank(const EngravingItem* item);
+    static bool paintItemsLessThan(const EngravingItem* a, const EngravingItem* b);
 
     const Document& document() const { return m_document; }
     void setDocument(Document document, bool notifyListeners = true);
@@ -160,6 +180,7 @@ private:
     std::vector<PartRule> visibleParts(const Score* score) const;
     const PartRule* resolvePart(const Score* score, const std::string& id) const;
 
+    PartRule alignedBuiltin(const Score* score, const PartRule& part) const;
     bool ruleMatches(const Note* note, const PartRule& part) const;
     bool baseContains(const PartRule& part, const Note* note, std::unordered_set<std::string>& visiting) const;
     bool partContains(const PartRule& part, const Note* note, std::unordered_set<std::string>& visiting) const;

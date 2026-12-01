@@ -37,6 +37,7 @@
 
 #include "engraving/compat/scoreaccess.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/engravingitem.h"
 #include "engraving/dom/factory.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
@@ -165,6 +166,31 @@ double curveOut(const DynamicAutomationLayers& layers, layer_idx_t key)
         return 0.0;
     }
     return it->second.begin()->second.outValue;
+}
+
+Note* findPitchOnStaffVoice(Score* score, int pitch, int staffIndex, int voice, int measureNumber = 0)
+{
+    for (Measure* measure = score->firstMeasure(); measure; measure = measure->nextMeasure()) {
+        if (measureNumber > 0 && displayedMeasureNumber(measure) != measureNumber) {
+            continue;
+        }
+        for (Segment* segment = measure->first(SegmentType::ChordRest); segment; segment = segment->next(SegmentType::ChordRest)) {
+            for (track_idx_t track = 0; track < score->ntracks(); ++track) {
+                EngravingItem* element = segment->element(track);
+                if (!element || !element->isChord()) {
+                    continue;
+                }
+                for (Note* note : toChord(element)->notes()) {
+                    if (note->pitch() == pitch
+                        && static_cast<int>(note->staffIdx()) == staffIndex
+                        && static_cast<int>(note->voice()) == voice) {
+                        return note;
+                    }
+                }
+            }
+        }
+    }
+    return nullptr;
 }
 
 Note* findPitch(Score* score, int pitch)
@@ -468,6 +494,52 @@ TEST(Engraving_PracticeEmphasis, PartTemplatesMapChoirToStaffAndVoice)
     EXPECT_EQ(oneB2->staffIndex, 0);
     EXPECT_EQ(oneB2->voice, 3);
     EXPECT_TRUE(PracticeEmphasisData::templatesForStaffCount(0).empty());
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, ClosedTtbbMapsTenorClefStaffAwayFromSatb)
+{
+    const String ttbbFile("playback/playbackmodel_data/practice_emphasis/ttbb-closed.mscx");
+    MasterScore* score = ScoreRW::readScore(ttbbFile);
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 2u);
+    EXPECT_EQ(PracticeEmphasisData::choirLayout(score), PracticeEmphasisData::ChoirLayout::ClosedTtbb);
+
+    const std::vector<PracticeEmphasisData::PartRule> parts = PracticeEmphasisData::templatesForScore(score);
+    const PracticeEmphasisData::PartRule* s1 = findPart(parts, "S1");
+    const PracticeEmphasisData::PartRule* t1 = findPart(parts, "T1");
+    const PracticeEmphasisData::PartRule* t2 = findPart(parts, "T2");
+    const PracticeEmphasisData::PartRule* b1 = findPart(parts, "B1");
+    const PracticeEmphasisData::PartRule* b2 = findPart(parts, "B2");
+    ASSERT_TRUE(s1);
+    ASSERT_TRUE(t1);
+    ASSERT_TRUE(t2);
+    ASSERT_TRUE(b1);
+    ASSERT_TRUE(b2);
+
+    EXPECT_GE(s1->staffIndex, static_cast<int>(score->nstaves()));
+    EXPECT_EQ(t1->staffIndex, 0);
+    EXPECT_EQ(t1->voice, 0);
+    EXPECT_EQ(t1->role, PracticeEmphasisData::Role::StaffTop);
+    EXPECT_EQ(t2->staffIndex, 0);
+    EXPECT_EQ(t2->voice, 1);
+    EXPECT_EQ(t2->role, PracticeEmphasisData::Role::StaffLower);
+    EXPECT_EQ(b1->staffIndex, 1);
+    EXPECT_EQ(b1->voice, 0);
+    EXPECT_EQ(b1->role, PracticeEmphasisData::Role::StaffTop);
+    EXPECT_EQ(b2->staffIndex, 1);
+    EXPECT_EQ(b2->voice, 1);
+    EXPECT_EQ(b2->role, PracticeEmphasisData::Role::StaffLower);
+
+    MasterScore* satb = ScoreRW::readScore(SCORE_FILE);
+    ASSERT_TRUE(satb);
+    EXPECT_EQ(PracticeEmphasisData::choirLayout(satb), PracticeEmphasisData::ChoirLayout::ClosedSatb);
+    const PracticeEmphasisData::PartRule* satbT1 = findPart(PracticeEmphasisData::templatesForScore(satb), "T1");
+    ASSERT_TRUE(satbT1);
+    EXPECT_EQ(satbT1->staffIndex, 1);
+    EXPECT_EQ(satbT1->role, PracticeEmphasisData::Role::Top);
+
+    delete satb;
+    delete score;
 }
 
 TEST_F(Engraving_PracticeEmphasisTests, UnionKeepsASharedNoteUntilEveryPartIsCleared)
@@ -1865,4 +1937,186 @@ TEST(Engraving_PracticeEmphasis, SparseMeasuresSidecarRoundTripAndOldDefaultOff)
     EXPECT_TRUE(roundtrip.document().onlyAttenuateEmphasizedMeasures);
     EXPECT_EQ(roundtrip.document().version, PracticeEmphasisData::CURRENT_VERSION);
     EXPECT_EQ(roundtrip.document(), parsed.document());
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, ClosedTtbbMembershipUsesStaffRolesAndLastBassNote)
+{
+    const String ttbbFile("playback/playbackmodel_data/practice_emphasis/ttbb-closed.mscx");
+    MasterScore* score = ScoreRW::readScore(ttbbFile);
+    ASSERT_TRUE(score);
+
+    Note* t1 = findPitchOnStaffVoice(score, 67, 0, 0, 1);
+    Note* t2 = findPitchOnStaffVoice(score, 64, 0, 1, 1);
+    Note* tenorUnisonT1 = findPitchOnStaffVoice(score, 65, 0, 0, 1);
+    Note* tenorUnisonT2 = findPitchOnStaffVoice(score, 65, 0, 1, 1);
+    Note* tenorVoice3 = findPitchOnStaffVoice(score, 60, 0, 2, 1);
+    Note* lastTenorTop = findPitchOnStaffVoice(score, 62, 0, 0, 2);
+    Note* lastTenorLower = findPitchOnStaffVoice(score, 59, 0, 0, 2);
+    Note* b1 = findPitchOnStaffVoice(score, 55, 1, 0, 1);
+    Note* b2 = findPitchOnStaffVoice(score, 48, 1, 1, 1);
+    Note* bassVoice3 = findPitchOnStaffVoice(score, 50, 1, 2, 1);
+    Note* lastB1 = findPitchOnStaffVoice(score, 55, 1, 0, 2);
+    Note* lastB2 = findPitchOnStaffVoice(score, 43, 1, 1, 2);
+    ASSERT_TRUE(t1);
+    ASSERT_TRUE(t2);
+    ASSERT_TRUE(tenorUnisonT1);
+    ASSERT_TRUE(tenorUnisonT2);
+    ASSERT_TRUE(tenorVoice3);
+    ASSERT_TRUE(lastTenorTop);
+    ASSERT_TRUE(lastTenorLower);
+    ASSERT_TRUE(b1);
+    ASSERT_TRUE(b2);
+    ASSERT_TRUE(bassVoice3);
+    ASSERT_TRUE(lastB1);
+    ASSERT_TRUE(lastB2);
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    EXPECT_TRUE(emphasis.partContains(t1, "T1"));
+    EXPECT_FALSE(emphasis.partContains(t1, "S1"));
+    EXPECT_FALSE(emphasis.partContains(t1, "T2"));
+    EXPECT_TRUE(emphasis.partContains(t2, "T2"));
+    EXPECT_TRUE(emphasis.partContains(tenorUnisonT1, "T1"));
+    EXPECT_TRUE(emphasis.partContains(tenorUnisonT2, "T2"));
+    EXPECT_FALSE(emphasis.partContains(tenorUnisonT1, "T2"));
+    EXPECT_FALSE(emphasis.partContains(tenorVoice3, "T1"));
+    EXPECT_FALSE(emphasis.partContains(tenorVoice3, "T2"));
+    EXPECT_TRUE(emphasis.partContains(lastTenorTop, "T1"));
+    EXPECT_TRUE(emphasis.partContains(lastTenorLower, "T2"));
+    EXPECT_FALSE(emphasis.partContains(lastTenorLower, "T1"));
+    EXPECT_TRUE(emphasis.partContains(b1, "B1"));
+    EXPECT_TRUE(emphasis.partContains(b2, "B2"));
+    EXPECT_FALSE(emphasis.partContains(bassVoice3, "B2"));
+    EXPECT_TRUE(emphasis.partContains(lastB1, "B1"));
+    EXPECT_TRUE(emphasis.partContains(lastB2, "B2"));
+    EXPECT_FALSE(emphasis.partContains(lastB2, "B1"));
+
+    emphasis.setPartSelected(score, "B2", true);
+    const muse::ByteArray sidecarJson = emphasis.toJson();
+    const std::string sidecar(sidecarJson.constChar(), sidecarJson.size());
+    EXPECT_NE(sidecar.find("stafflower"), std::string::npos);
+
+    // A saved SATB sidecar must not keep claiming the tenor staff as S1.
+    const muse::ByteArray satbJson(
+        "{"
+        "\"version\":4,"
+        "\"parts\":[{\"id\":\"S1\",\"name\":\"1st soprano\",\"staffIndex\":0,\"voice\":0,\"role\":\"top\",\"selected\":true,\"builtin\":true}]"
+        "}");
+    EXPECT_TRUE(score->practiceEmphasis().fromJson(satbJson));
+    EXPECT_FALSE(score->practiceEmphasis().partContains(t1, "S1"));
+    EXPECT_TRUE(score->practiceEmphasis().partContains(t1, "T1"));
+
+    delete score;
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, EmphasizedUnisonPaintsAboveUnemphasizedVoice)
+{
+    const String ttbbFile("playback/playbackmodel_data/practice_emphasis/ttbb-closed.mscx");
+    MasterScore* score = ScoreRW::readScore(ttbbFile);
+    ASSERT_TRUE(score);
+
+    Note* emphasized = findPitchOnStaffVoice(score, 65, 0, 0, 1);
+    Note* covering = findPitchOnStaffVoice(score, 65, 0, 1, 1);
+    ASSERT_TRUE(emphasized);
+    ASSERT_TRUE(covering);
+    ASSERT_EQ(emphasized->z(), covering->z());
+    EXPECT_TRUE(elementLessThan(emphasized, covering));
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    emphasis.setEmphasisMode(true);
+    emphasis.setPartSelected(score, "T1", true);
+    emphasis.setEditingPartId(score, "T1");
+    EXPECT_EQ(emphasis.noteHighlight(emphasized), PracticeEmphasisData::Highlight::Edited);
+    EXPECT_EQ(emphasis.noteHighlight(covering), PracticeEmphasisData::Highlight::None);
+    EXPECT_GT(PracticeEmphasisData::highlightPaintRank(emphasized), PracticeEmphasisData::highlightPaintRank(covering));
+
+    std::vector<EngravingItem*> items { emphasized, covering };
+    std::sort(items.begin(), items.end(), PracticeEmphasisData::paintItemsLessThan);
+    EXPECT_EQ(items.front(), covering);
+    EXPECT_EQ(items.back(), emphasized);
+
+    delete score;
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, B2OnlyAttenuatesOtherPartVoicesAndUnisons)
+{
+    const String ttbbFile("playback/playbackmodel_data/practice_emphasis/ttbb-closed.mscx");
+    MasterScore* score = ScoreRW::readScore(ttbbFile);
+    ASSERT_TRUE(score);
+    score->initAutomation();
+
+    PlaybackData writtenTenor = loadPart(score, 0);
+    PlaybackData writtenBass = loadPart(score, 1);
+    const std::vector<HeardNote> tenorWrittenNotes = heardNotes(writtenTenor);
+    const std::vector<HeardNote> bassWrittenNotes = heardNotes(writtenBass);
+    ASSERT_TRUE(findMidi(tenorWrittenNotes, 67));
+    ASSERT_TRUE(findMidi(bassWrittenNotes, 48));
+    ASSERT_TRUE(findMidi(bassWrittenNotes, 43));
+
+    const dynamic_level_t tenorWritten = findMidi(tenorWrittenNotes, 67)->level;
+    const dynamic_level_t bassWritten = findMidi(bassWrittenNotes, 48)->level;
+    const float otherDb = -40.f;
+    const dynamic_level_t loud = PracticeEmphasis::scaleDynamicLevel(bassWritten, PracticeEmphasisData::DEFAULT_EMPHASIZED_DB);
+    const dynamic_level_t tenorQuiet = PracticeEmphasis::scaleDynamicLevel(tenorWritten, otherDb);
+    const dynamic_level_t bassQuiet = PracticeEmphasis::scaleDynamicLevel(bassWritten, otherDb);
+    const staff_layer_idx_t bassCompanion = static_cast<staff_layer_idx_t>(1 + PracticeEmphasis::EMPHASIS_STAFF_OFFSET);
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    emphasis.setPlaybackActive(true);
+    emphasis.setGains(PracticeEmphasisData::DEFAULT_EMPHASIZED_DB, otherDb);
+    emphasis.setOnlyAttenuateEmphasizedMeasures(false);
+    emphasis.setPartSelected(score, "B2", true);
+
+    const PlaybackData tenor = loadPart(score, 0);
+    const PlaybackData bass = loadPart(score, 1);
+    const std::vector<HeardNote> tenorNotes = heardNotes(tenor);
+    const std::vector<HeardNote> bassNotes = heardNotes(bass);
+
+    // Other <Part> (Staff 1 / tenor) has no emphasized notes and must still drop.
+    expectHeard(tenorNotes, 67, 0, 0, tenorQuiet);
+    expectHeard(tenorNotes, 64, 0, 1, tenorQuiet);
+    expectHeard(tenorNotes, 60, 0, 2, tenorQuiet);
+    expectHeard(tenorNotes, 62, 0, 0, tenorQuiet);
+    expectHeard(tenorNotes, 59, 0, 0, tenorQuiet);
+    const std::vector<HeardNote> tenorUnison = matchingMidiSorted(tenorNotes, 65);
+    ASSERT_EQ(tenorUnison.size(), 2u);
+    EXPECT_EQ(tenorUnison[0].level, tenorQuiet);
+    EXPECT_EQ(tenorUnison[1].level, tenorQuiet);
+
+    EXPECT_FALSE(tenor.dynamics.empty());
+    EXPECT_NE(tenor.dynamics.find(makeLayerIdx(0, 0)), tenor.dynamics.end());
+    EXPECT_NE(tenor.dynamics.find(makeLayerIdx(0, 1)), tenor.dynamics.end());
+    EXPECT_NE(tenor.dynamics.find(makeLayerIdx(0, 2)), tenor.dynamics.end());
+    if (writtenTenor.dynamics.find(makeLayerIdx(0, 0)) != writtenTenor.dynamics.end()) {
+        EXPECT_LT(curveOut(tenor.dynamics, makeLayerIdx(0, 0)), curveOut(writtenTenor.dynamics, makeLayerIdx(0, 0)));
+    } else {
+        EXPECT_LT(curveOut(tenor.dynamics, makeLayerIdx(0, 0)),
+                  static_cast<double>(NATURAL_DYNAMIC_LEVEL) / static_cast<double>(MAX_DYNAMIC_LEVEL));
+    }
+
+    // B2 (voice 1) is loud on the companion layer; B1, extra voice 3, and the
+    // unemphasized unison notehead stay attenuated on the original staff.
+    expectHeard(bassNotes, 48, bassCompanion, 1, loud);
+    expectHeard(bassNotes, 43, bassCompanion, 1, loud);
+    expectHeard(bassNotes, 55, 1, 0, bassQuiet);
+    expectHeard(bassNotes, 50, 1, 2, bassQuiet);
+
+    const std::vector<HeardNote> bassUnison = matchingMidiSorted(bassNotes, 52);
+    ASSERT_EQ(bassUnison.size(), 2u);
+    bool loudUnison = false;
+    bool quietUnison = false;
+    for (const HeardNote& note : bassUnison) {
+        if (note.voice == 1 && note.staff == bassCompanion && note.level == loud) {
+            loudUnison = true;
+        }
+        if (note.voice == 0 && note.staff == 1 && note.level == bassQuiet) {
+            quietUnison = true;
+        }
+    }
+    EXPECT_TRUE(loudUnison);
+    EXPECT_TRUE(quietUnison);
+
+    EXPECT_GT(curveOut(bass.dynamics, makeLayerIdx(bassCompanion, 1)), curveOut(bass.dynamics, makeLayerIdx(1, 0)));
+    EXPECT_LT(curveOut(bass.dynamics, makeLayerIdx(1, 2)), curveOut(bass.dynamics, makeLayerIdx(bassCompanion, 1)));
+
+    delete score;
 }

@@ -221,7 +221,7 @@ void PracticeEmphasis::applyToNote(const Note* note, NominalNoteCtx& ctx)
 
 void PracticeEmphasis::applyToDynamics(const Score* score, DynamicAutomationLayers& layers)
 {
-    if (!score || layers.empty()) {
+    if (!score) {
         return;
     }
     const MasterScore* master = score->masterScore();
@@ -234,7 +234,14 @@ void PracticeEmphasis::applyToDynamics(const Score* score, DynamicAutomationLaye
 void PracticeEmphasis::applyToDynamics(const Score* score, DynamicAutomationLayers& layers,
                                        const std::vector<VoiceKey>& emphasizedVoices)
 {
-    if (!score || layers.empty()) {
+    applyToDynamics(score, layers, emphasizedVoices, 0, 0);
+}
+
+void PracticeEmphasis::applyToDynamics(const Score* score, DynamicAutomationLayers& layers,
+                                       const std::vector<VoiceKey>& emphasizedVoices,
+                                       size_t trackFrom, size_t trackTo)
+{
+    if (!score) {
         return;
     }
     const MasterScore* master = score->masterScore();
@@ -243,6 +250,20 @@ void PracticeEmphasis::applyToDynamics(const Score* score, DynamicAutomationLaye
     }
     const PracticeEmphasisData& data = master->practiceEmphasis();
     if (!data.playbackEngaged()) {
+        return;
+    }
+
+    // Parts (or voices) with no written dynamics otherwise keep an implicit
+    // NATURAL curve. Fill those tracks so attenuate/solo actually reach them.
+    if (trackTo > trackFrom) {
+        for (size_t track = trackFrom; track < trackTo; ++track) {
+            const layer_idx_t key = static_cast<layer_idx_t>(track);
+            if (layers.find(key) == layers.end()) {
+                layers[key] = constantCurve(NATURAL_DYNAMIC_LEVEL);
+            }
+        }
+    }
+    if (layers.empty()) {
         return;
     }
 
