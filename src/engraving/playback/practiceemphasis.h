@@ -51,7 +51,6 @@ public:
     static void applyToDynamics(const Score* score, muse::mpe::DynamicAutomationLayers& layers,
                                 const std::vector<VoiceKey>& emphasizedVoices);
     static void applyToDynamics(const Score* score, muse::mpe::DynamicAutomationLayers& layers,
-                                const std::vector<VoiceKey>& emphasizedVoices,
-                                size_t trackFrom, size_t trackTo);
+                                const std::vector<VoiceKey>& emphasizedVoices, size_t trackFrom, size_t trackTo);
 };
 }
