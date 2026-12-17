@@ -1651,7 +1651,8 @@ void PracticeEmphasisData::commitToScoreUndo(const Score* score, const Document&
     }
 }
 
-bool PracticeEmphasisData::copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId, MembershipOp op)
+bool PracticeEmphasisData::copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId,
+                                        MembershipOp op)
 {
     if (!score || targetId.empty() || sourceId.empty() || targetId == sourceId) {
         return false;

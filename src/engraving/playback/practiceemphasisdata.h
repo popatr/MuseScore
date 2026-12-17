@@ -149,7 +149,8 @@ public:
     std::string addCustomPart(const Score* score, const std::string& name = {}, const std::string& parentId = {});
     bool deletePart(const std::string& id);
     void resetPartEdits(const Score* score, const std::string& id);
-    bool copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId, MembershipOp op = MembershipOp::Replace);
+    bool copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId,
+                      MembershipOp op = MembershipOp::Replace);
     bool assignNotes(const Score* score, const std::string& partId, const std::vector<Note*>& notes, bool assign);
     bool applyStaffChordPosition(const Score* score, const std::string& targetId, int staffIndex, int positionFromHighest,
                                  MembershipOp op = MembershipOp::Add);
