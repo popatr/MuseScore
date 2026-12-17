@@ -22,6 +22,7 @@
 
 #include "practiceemphasispanelmodel.h"
 
+#include <algorithm>
 #include <cmath>
 #include <unordered_set>
 
@@ -32,6 +33,8 @@
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/measurebase.h"
+#include "engraving/dom/note.h"
+#include "engraving/dom/staff.h"
 #include "engraving/playback/practiceemphasisdata.h"
 
 #include "notation/inotation.h"
@@ -175,6 +178,12 @@ void PracticeEmphasisPanelModel::setSelectionMeasuresForTesting(MeasureBase* fro
     refresh();
 }
 
+void PracticeEmphasisPanelModel::setSelectedNotesForTesting(const std::vector<Note*>& notes)
+{
+    m_testSelectedNotes = notes;
+    refresh();
+}
+
 MasterScore* PracticeEmphasisPanelModel::currentMaster() const
 {
     if (m_testScore) {
@@ -205,6 +214,7 @@ void PracticeEmphasisPanelModel::connectScore()
         emphasis->changed().onReceive(this, [this]() {
             refresh();
         }, muse::async::Asyncable::Mode::SetReplace);
+        emphasis->setEditingHighlights(m_editingHighlightsRequested);
     }
 
     if (!projectSession() || !projectSession()->currentNotation() || !projectSession()->currentNotation()->interaction()) {
@@ -491,17 +501,18 @@ void PracticeEmphasisPanelModel::setPlaybackActive(bool active)
 void PracticeEmphasisPanelModel::setEmphasisMode(bool enabled)
 {
     PracticeEmphasisData* emphasis = data();
-    MasterScore* master = currentMaster();
-    if (!emphasis || !master) {
+    if (!emphasis) {
         return;
     }
-    if (enabled) {
-        emphasis->setPlaybackActive(true);
-        if (emphasis->document().editingPartId.empty()) {
-            emphasis->setEditingPartId(master, "S1");
-        }
-    }
     emphasis->setEmphasisMode(enabled);
+}
+
+void PracticeEmphasisPanelModel::setEditingHighlights(bool enabled)
+{
+    m_editingHighlightsRequested = enabled;
+    if (PracticeEmphasisData* emphasis = data()) {
+        emphasis->setEditingHighlights(enabled);
+    }
 }
 
 void PracticeEmphasisPanelModel::setEmphasizedDb(int db)
@@ -660,18 +671,205 @@ QVariantList PracticeEmphasisPanelModel::copySourceOptions() const
 
 bool PracticeEmphasisPanelModel::canCopyFromPart() const
 {
-    return hasScore() && !editingPartBuiltin() && !resolvedCopySourceId().isEmpty();
+    return hasScore() && !editingPartId().isEmpty() && !resolvedCopySourceId().isEmpty();
+}
+
+bool PracticeEmphasisPanelModel::canAssignSelectedNotes() const
+{
+    return hasScore() && !editingPartId().isEmpty() && !selectedNotes().empty();
+}
+
+QString PracticeEmphasisPanelModel::copySourceKind() const
+{
+    return m_copySourceKind;
+}
+
+int PracticeEmphasisPanelModel::copySourceKindIndex() const
+{
+    return m_copySourceKind == QLatin1String("staff") ? 1 : 0;
+}
+
+QVariantList PracticeEmphasisPanelModel::copyStaffOptions() const
+{
+    QVariantList list;
+    MasterScore* master = currentMaster();
+    if (!master) {
+        return list;
+    }
+    for (staff_idx_t i = 0; i < master->nstaves(); ++i) {
+        const Staff* staff = master->staff(i);
+        QVariantMap item;
+        const QString name = staff ? staff->staffName().toQString() : QString::number(static_cast<int>(i) + 1);
+        item.insert(QStringLiteral("text"), QStringLiteral("%1  %2").arg(static_cast<int>(i) + 1).arg(name));
+        item.insert(QStringLiteral("value"), QString::number(static_cast<int>(i)));
+        list.push_back(item);
+    }
+    return list;
+}
+
+int PracticeEmphasisPanelModel::copyStaffIndex() const
+{
+    MasterScore* master = currentMaster();
+    const int staffCount = master ? static_cast<int>(master->nstaves()) : 0;
+    if (staffCount <= 0) {
+        return 0;
+    }
+    if (m_copyStaffIndex < 0) {
+        return 0;
+    }
+    if (m_copyStaffIndex >= staffCount) {
+        return staffCount - 1;
+    }
+    return m_copyStaffIndex;
+}
+
+int PracticeEmphasisPanelModel::copyChordPosition() const
+{
+    return m_copyChordPosition;
+}
+
+QString PracticeEmphasisPanelModel::copyMode() const
+{
+    return m_copyMode;
+}
+
+int PracticeEmphasisPanelModel::copyModeIndex() const
+{
+    if (m_copyMode == QLatin1String("subtract")) {
+        return 1;
+    }
+    if (m_copyMode == QLatin1String("replace")) {
+        return 2;
+    }
+    return 0;
+}
+
+bool PracticeEmphasisPanelModel::canApplyCopySource() const
+{
+    if (!hasScore() || editingPartId().isEmpty()) {
+        return false;
+    }
+    if (m_copySourceKind == QLatin1String("staff")) {
+        MasterScore* master = currentMaster();
+        return master && copyStaffIndex() >= 0
+               && copyStaffIndex() < static_cast<int>(master->nstaves())
+               && m_copyChordPosition >= 1
+               && m_copyChordPosition <= PracticeEmphasisData::MAX_CHORD_POSITION;
+    }
+    return canCopyFromPart();
+}
+
+void PracticeEmphasisPanelModel::setCopySourceKind(const QString& kind)
+{
+    const QString next = kind == QLatin1String("staff") ? QStringLiteral("staff") : QStringLiteral("part");
+    if (m_copySourceKind == next) {
+        return;
+    }
+    m_copySourceKind = next;
+    emit stateChanged();
+}
+
+void PracticeEmphasisPanelModel::setCopyStaffIndex(int index)
+{
+    if (m_copyStaffIndex == index) {
+        return;
+    }
+    m_copyStaffIndex = std::max(0, index);
+    emit stateChanged();
+}
+
+void PracticeEmphasisPanelModel::setCopyChordPosition(int position)
+{
+    const int next = std::clamp(position, 1, PracticeEmphasisData::MAX_CHORD_POSITION);
+    if (m_copyChordPosition == next) {
+        return;
+    }
+    m_copyChordPosition = next;
+    emit stateChanged();
+}
+
+void PracticeEmphasisPanelModel::setCopyMode(const QString& mode)
+{
+    QString next = QStringLiteral("add");
+    if (mode == QLatin1String("subtract")) {
+        next = QStringLiteral("subtract");
+    } else if (mode == QLatin1String("replace")) {
+        next = QStringLiteral("replace");
+    }
+    if (m_copyMode == next) {
+        return;
+    }
+    m_copyMode = next;
+    emit stateChanged();
+}
+
+std::vector<Note*> PracticeEmphasisPanelModel::selectedNotes() const
+{
+    if (m_testScore) {
+        return m_testSelectedNotes;
+    }
+    if (!projectSession() || !projectSession()->currentNotation() || !projectSession()->currentNotation()->interaction()) {
+        return {};
+    }
+    const INotationSelectionPtr selection = projectSession()->currentNotation()->interaction()->selection();
+    if (!selection) {
+        return {};
+    }
+    return selection->notes(NoteFilter::All);
+}
+
+void PracticeEmphasisPanelModel::assignSelectedNotes()
+{
+    MasterScore* master = currentMaster();
+    PracticeEmphasisData* emphasis = data();
+    const std::vector<Note*> notes = selectedNotes();
+    if (!master || !emphasis || editingPartId().isEmpty() || notes.empty()) {
+        return;
+    }
+    emphasis->assignNotes(master, editingPartId().toStdString(), notes, true);
+}
+
+void PracticeEmphasisPanelModel::unassignSelectedNotes()
+{
+    MasterScore* master = currentMaster();
+    PracticeEmphasisData* emphasis = data();
+    const std::vector<Note*> notes = selectedNotes();
+    if (!master || !emphasis || editingPartId().isEmpty() || notes.empty()) {
+        return;
+    }
+    emphasis->assignNotes(master, editingPartId().toStdString(), notes, false);
 }
 
 void PracticeEmphasisPanelModel::copyFromPart()
 {
+    applyCopySource();
+}
+
+void PracticeEmphasisPanelModel::applyCopySource()
+{
     MasterScore* master = currentMaster();
     PracticeEmphasisData* emphasis = data();
-    const QString sourceId = resolvedCopySourceId();
-    if (!master || !emphasis || editingPartBuiltin() || sourceId.isEmpty()) {
+    if (!master || !emphasis || !canApplyCopySource()) {
         return;
     }
-    emphasis->copyFromPart(master, editingPartId().toStdString(), sourceId.toStdString());
+
+    PracticeEmphasisData::MembershipOp op = PracticeEmphasisData::MembershipOp::Add;
+    if (m_copyMode == QLatin1String("subtract")) {
+        op = PracticeEmphasisData::MembershipOp::Subtract;
+    } else if (m_copyMode == QLatin1String("replace")) {
+        op = PracticeEmphasisData::MembershipOp::Replace;
+    }
+
+    if (m_copySourceKind == QLatin1String("staff")) {
+        emphasis->applyStaffChordPosition(master, editingPartId().toStdString(), copyStaffIndex(),
+                                          m_copyChordPosition, op);
+        return;
+    }
+    const QString sourceId = resolvedCopySourceId();
+    if (sourceId.isEmpty()) {
+        return;
+    }
+    emphasis->copyFromPart(master, editingPartId().toStdString(), sourceId.toStdString(), op);
 }
 
 void PracticeEmphasisPanelModel::applyEditingPartName(const QString& partId, const QString& name)

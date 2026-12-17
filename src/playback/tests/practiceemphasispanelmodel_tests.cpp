@@ -192,6 +192,7 @@ TEST_F(Playback_PracticeEmphasisPanelModelTests, CopyFromAndResetAreUndoable)
     EXPECT_FALSE(m_score->practiceEmphasis().partContains(c5, customId.toStdString()));
     EXPECT_TRUE(m_model.canCopyFromPart());
 
+    m_model.setCopyMode(QStringLiteral("replace"));
     m_model.setCopySourceId(QStringLiteral("S2"));
     EXPECT_EQ(m_model.copySourceId(), QStringLiteral("S2"));
     const QVariantList copyOptions = m_model.copySourceOptions();
@@ -236,7 +237,7 @@ TEST_F(Playback_PracticeEmphasisPanelModelTests, UndoRecordsClicksParentCopyAndR
     EXPECT_FALSE(m_score->undoStack()->canUndo());
     EXPECT_FALSE(m_score->undoStack()->canRedo());
 
-    m_score->practiceEmphasis().editNote(d5);
+    m_score->practiceEmphasis().assignNotes(m_score, "S1", { d5 }, false);
     EXPECT_FALSE(m_score->practiceEmphasis().partContains(d5, "S1"));
     EXPECT_TRUE(m_score->undoStack()->canUndo());
     m_score->undoRedo(true, nullptr);
@@ -356,7 +357,7 @@ TEST_F(Playback_PracticeEmphasisPanelModelTests, SparseMeasuresToggleIsNonUndoab
     Note* d5 = findPitch(m_score, 74);
     ASSERT_TRUE(d5);
     m_model.setEditingPartId(QStringLiteral("S1"));
-    m_score->practiceEmphasis().editNote(d5);
+    m_score->practiceEmphasis().assignNotes(m_score, "S1", { d5 }, false);
     EXPECT_TRUE(m_score->undoStack()->canUndo());
 
     m_score->undoRedo(true, nullptr);
@@ -409,7 +410,7 @@ TEST_F(Playback_PracticeEmphasisPanelModelTests, CustomPartInheritsNewParentNote
     EXPECT_FALSE(m_score->practiceEmphasis().isEmphasized(c5));
 
     m_model.setEditingPartId(QStringLiteral("S1"));
-    m_score->practiceEmphasis().editNote(c5);
+    m_score->practiceEmphasis().assignNotes(m_score, "S1", { c5 }, true);
     EXPECT_TRUE(m_score->practiceEmphasis().partContains(c5, "S1"));
     EXPECT_TRUE(m_score->practiceEmphasis().partContains(c5, customId.toStdString()));
     EXPECT_TRUE(m_score->practiceEmphasis().isEmphasized(c5));
@@ -422,10 +423,10 @@ TEST_F(Playback_PracticeEmphasisPanelModelTests, DormantEditsReapplyWhenEidRetur
     ASSERT_TRUE(alto->eid().isValid());
     const std::string altoEid = alto->eid().toStdString();
 
-    m_model.setEmphasisMode(true);
+    m_model.setEditingHighlights(true);
     m_model.setPartSelected(QStringLiteral("S1"), true);
     m_model.setEditingPartId(QStringLiteral("S1"));
-    m_score->practiceEmphasis().editNote(alto);
+    m_score->practiceEmphasis().assignNotes(m_score, "S1", { alto }, true);
     EXPECT_TRUE(m_score->practiceEmphasis().partContains(alto, "S1"));
 
     m_score->startCmd(TranslatableString::untranslatable("Practice emphasis panel tests"));
@@ -442,4 +443,92 @@ TEST_F(Playback_PracticeEmphasisPanelModelTests, DormantEditsReapplyWhenEidRetur
     ASSERT_TRUE(restored);
     EXPECT_EQ(restored->eid().toStdString(), altoEid);
     EXPECT_TRUE(m_score->practiceEmphasis().partContains(restored, "S1"));
+}
+
+TEST_F(Playback_PracticeEmphasisPanelModelTests, AssignUnassignSelectedNotes)
+{
+    Note* e5 = findPitch(m_score, 76);
+    Note* c5 = findPitch(m_score, 72);
+    Note* alto = findPitch(m_score, 67);
+    ASSERT_TRUE(e5);
+    ASSERT_TRUE(c5);
+    ASSERT_TRUE(alto);
+
+    m_model.setEditingPartId(QStringLiteral("S1"));
+    EXPECT_FALSE(m_model.canAssignSelectedNotes());
+    m_model.assignSelectedNotes();
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(c5, "S1"));
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(alto, "S1"));
+
+    m_model.setSelectedNotesForTesting({ c5, alto });
+    EXPECT_TRUE(m_model.canAssignSelectedNotes());
+    m_model.assignSelectedNotes();
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(c5, "S1"));
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(alto, "S1"));
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(e5, "S1"));
+    EXPECT_TRUE(m_score->undoStack()->canUndo());
+
+    m_model.unassignSelectedNotes();
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(c5, "S1"));
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(alto, "S1"));
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(e5, "S1"));
+
+    m_score->undoRedo(true, nullptr);
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(c5, "S1"));
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(alto, "S1"));
+}
+
+TEST_F(Playback_PracticeEmphasisPanelModelTests, CopyAddAndStaffPosition)
+{
+    Note* e5 = findPitch(m_score, 76);
+    Note* c5 = findPitch(m_score, 72);
+    ASSERT_TRUE(e5);
+    ASSERT_TRUE(c5);
+
+    m_model.setEditingPartId(QStringLiteral("S1"));
+    m_model.addCustomPart();
+    const QString customId = m_model.editingPartId();
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(e5, customId.toStdString()));
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(c5, customId.toStdString()));
+
+    m_model.setCopySourceKind(QStringLiteral("part"));
+    m_model.setCopyMode(QStringLiteral("add"));
+    m_model.setCopySourceId(QStringLiteral("S2"));
+    EXPECT_TRUE(m_model.canApplyCopySource());
+    m_model.applyCopySource();
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(e5, customId.toStdString()));
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(c5, customId.toStdString()));
+
+    m_model.setCopyMode(QStringLiteral("subtract"));
+    m_model.setCopySourceId(QStringLiteral("S1"));
+    m_model.applyCopySource();
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(e5, customId.toStdString()));
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(c5, customId.toStdString()));
+
+    m_model.setCopySourceKind(QStringLiteral("staff"));
+    m_model.setCopyStaffIndex(0);
+    m_model.setCopyChordPosition(1);
+    m_model.setCopyMode(QStringLiteral("replace"));
+    EXPECT_TRUE(m_model.canApplyCopySource());
+    m_model.applyCopySource();
+    EXPECT_TRUE(m_score->practiceEmphasis().partContains(e5, customId.toStdString()));
+    EXPECT_FALSE(m_score->practiceEmphasis().partContains(c5, customId.toStdString()));
+}
+
+TEST_F(Playback_PracticeEmphasisPanelModelTests, EditingHighlightsIndependentOfSidecarEmphasisMode)
+{
+    Note* e5 = findPitch(m_score, 76);
+    ASSERT_TRUE(e5);
+
+    m_model.setEditingPartId(QStringLiteral("S1"));
+    m_model.setEmphasisMode(true);
+    EXPECT_TRUE(m_model.emphasisMode());
+    EXPECT_EQ(m_score->practiceEmphasis().noteHighlight(e5), PracticeEmphasisData::Highlight::None);
+
+    m_model.setEditingHighlights(true);
+    EXPECT_EQ(m_score->practiceEmphasis().noteHighlight(e5), PracticeEmphasisData::Highlight::Edited);
+
+    m_model.setEmphasisMode(false);
+    EXPECT_FALSE(m_model.emphasisMode());
+    EXPECT_EQ(m_score->practiceEmphasis().noteHighlight(e5), PracticeEmphasisData::Highlight::Edited);
 }

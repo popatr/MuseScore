@@ -58,7 +58,7 @@ void paintEditedNoteHighlights(Painter* painter, const Page* page, bool invertCo
     }
     const Score* score = page->score();
     const MasterScore* master = score ? score->masterScore() : nullptr;
-    if (!master || !master->practiceEmphasis().document().emphasisMode) {
+    if (!master || !master->practiceEmphasis().editingHighlights()) {
         return;
     }
 
@@ -267,7 +267,7 @@ void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool 
             }
             const Note* note = toNote(item);
             const MasterScore* master = note->score() ? note->score()->masterScore() : nullptr;
-            if (!master || !master->practiceEmphasis().document().emphasisMode) {
+            if (!master || !master->practiceEmphasis().editingHighlights()) {
                 return defaultColor;
             }
             switch (master->practiceEmphasis().noteHighlight(note)) {

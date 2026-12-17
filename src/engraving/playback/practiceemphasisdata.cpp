@@ -51,6 +51,8 @@ using namespace mu::engraving;
 namespace {
 constexpr const char* GENERATOR = "popatr-practice-emphasis";
 
+std::string assignNoteEid(Note* note);
+
 bool isBuiltinPartId(const std::string& id)
 {
     return id == "S1" || id == "S2" || id == "A1" || id == "A2"
@@ -241,6 +243,62 @@ void visitChordNotes(const Chord* chord, const std::function<void(const Note*)>&
     for (const Chord* grace : chord->graceNotes()) {
         visitChordNotes(grace, visit);
     }
+}
+
+void visitChordsIncludingGrace(Chord* chord, const std::function<void(Chord*)>& visit)
+{
+    if (!chord) {
+        return;
+    }
+    visit(chord);
+    for (Chord* grace : chord->graceNotes()) {
+        visitChordsIncludingGrace(grace, visit);
+    }
+}
+
+void forEachScoreNote(Score* score, const std::function<void(Note*)>& visit)
+{
+    if (!score) {
+        return;
+    }
+    Score* source = score->masterScore() ? score->masterScore() : score;
+    for (Measure* measure = source->firstMeasure(); measure; measure = measure->nextMeasure()) {
+        for (Segment* segment = measure->first(SegmentType::ChordRest); segment;
+             segment = segment->next(SegmentType::ChordRest)) {
+            for (track_idx_t track = 0; track < source->ntracks(); ++track) {
+                EngravingItem* element = segment->element(track);
+                if (!element || !element->isChord()) {
+                    continue;
+                }
+                visitChordNotes(toChord(element), [&](const Note* note) {
+                    visit(const_cast<Note*>(note));
+                });
+            }
+        }
+    }
+}
+
+void collectTiedEids(Note* note, std::unordered_set<std::string>& eids)
+{
+    eachTiedNote(note, [&](Note* tied) {
+        const std::string eid = assignNoteEid(tied);
+        if (!eid.empty()) {
+            eids.insert(eid);
+        }
+    });
+}
+
+muse::TranslatableString actionNameForMembershipOp(PracticeEmphasisData::MembershipOp op)
+{
+    switch (op) {
+    case PracticeEmphasisData::MembershipOp::Add:
+        return muse::TranslatableString("undoableAction", "Add practice emphasis notes");
+    case PracticeEmphasisData::MembershipOp::Subtract:
+        return muse::TranslatableString("undoableAction", "Subtract practice emphasis notes");
+    case PracticeEmphasisData::MembershipOp::Replace:
+        break;
+    }
+    return muse::TranslatableString("undoableAction", "Copy practice emphasis part");
 }
 
 PracticeEmphasisData::PartRule makePart(const char* id, const char* name, int staff, int voice, PracticeEmphasisData::Role role)
@@ -1005,29 +1063,6 @@ int PracticeEmphasisData::resolvedStaffIndex(const Score* score, const PartRule&
     return part.staffIndex;
 }
 
-int PracticeEmphasisData::sourceStaffIndex(const Score* score, const PartRule& part) const
-{
-    std::unordered_set<std::string> visiting;
-    return sourceStaffIndex(score, part, visiting);
-}
-
-int PracticeEmphasisData::sourceStaffIndex(const Score* score, const PartRule& part, std::unordered_set<std::string>& visiting) const
-{
-    if (!visiting.insert(part.id).second) {
-        return -1;
-    }
-    if (part.builtin) {
-        return resolvedStaffIndex(score, alignedBuiltin(score, part));
-    }
-    if (part.parentId.empty()) {
-        return -1;
-    }
-    if (const PartRule* parent = resolvePart(score, part.parentId)) {
-        return sourceStaffIndex(score, *parent, visiting);
-    }
-    return -1;
-}
-
 PracticeEmphasisData::PartRule PracticeEmphasisData::alignedBuiltin(const Score* score, const PartRule& part) const
 {
     PartRule result = part;
@@ -1198,7 +1233,7 @@ bool PracticeEmphasisData::isEmphasized(const Note* note) const
 PracticeEmphasisData::Highlight PracticeEmphasisData::noteHighlight(const Note* note) const
 {
     note = masterNote(note);
-    if (!note || !m_document.emphasisMode) {
+    if (!note || !m_editingHighlights) {
         return Highlight::None;
     }
     if (!m_document.editingPartId.empty()) {
@@ -1236,109 +1271,211 @@ float PracticeEmphasisData::otherGainDb() const
     return m_document.solo ? SOLO_MUTE_DB : m_document.otherDb;
 }
 
-std::string PracticeEmphasisData::choosePartForStaff(const Score* score, int staffIndex, const std::string& currentId) const
+void PracticeEmphasisData::setEditingHighlights(bool enabled)
 {
-    std::vector<std::string> matchIds;
-    std::string topId;
-    bool currentMatches = false;
-    for (const PartRule& part : visibleParts(score)) {
-        if (sourceStaffIndex(score, part) != staffIndex) {
-            continue;
-        }
-        matchIds.push_back(part.id);
-        if (part.id == currentId) {
-            currentMatches = true;
-        }
-        if (topId.empty() && part.builtin && (part.role == Role::Top || part.role == Role::StaffTop)) {
-            topId = part.id;
-        }
+    if (m_editingHighlights == enabled) {
+        return;
     }
-    if (matchIds.empty()) {
-        return {};
-    }
-    if (currentMatches) {
-        return currentId;
-    }
-    if (!topId.empty()) {
-        return topId;
-    }
-    return matchIds.front();
+    m_editingHighlights = enabled;
+    m_highlightsChanged.send();
 }
 
-void PracticeEmphasisData::toggleMembership(PartRule& part, Note* note)
+void PracticeEmphasisData::setMembership(PartRule& part, Note* note, bool assign)
 {
-    std::unordered_set<std::string> visiting;
-    const bool currently = partContains(part, note, visiting);
-
     eachTiedNote(note, [&](Note* tied) {
         const std::string eid = assignNoteEid(tied);
         if (eid.empty()) {
             return;
         }
 
-        visiting.clear();
+        std::unordered_set<std::string> visiting;
         const bool inBase = baseContains(part, tied, visiting);
-
-        if (currently) {
-            eraseEid(part.added, eid);
-            if (inBase) {
-                insertEid(part.removed, eid);
-            }
-        } else {
+        if (assign) {
             eraseEid(part.removed, eid);
             if (!inBase) {
                 insertEid(part.added, eid);
+            }
+        } else {
+            eraseEid(part.added, eid);
+            if (inBase) {
+                insertEid(part.removed, eid);
             }
         }
     });
 }
 
-void PracticeEmphasisData::editNote(Note* note)
+std::vector<Note*> PracticeEmphasisData::notesHighestToLowest(const Chord* chord)
 {
-    note = writableMasterNote(note);
-    if (!note) {
-        return;
+    std::vector<Note*> notes;
+    if (!chord) {
+        return notes;
     }
-    Score* score = note->score() ? note->score()->masterScore() : nullptr;
-    if (!score) {
-        score = note->score();
-    }
-    if (!score) {
-        return;
-    }
+    notes = chord->notes();
+    std::stable_sort(notes.begin(), notes.end(), [](const Note* a, const Note* b) {
+        return a->pitch() > b->pitch();
+    });
+    return notes;
+}
 
-    const int noteStaff = static_cast<int>(note->staffIdx());
-    std::string targetId = m_document.editingPartId;
-    int currentStaff = -1;
-    if (const PartRule* current = resolvePart(score, targetId)) {
-        currentStaff = sourceStaffIndex(score, *current);
+bool PracticeEmphasisData::noteMatchesChordPosition(const Note* note, int positionFromHighest)
+{
+    if (!note || !note->chord() || positionFromHighest < 1) {
+        return false;
     }
+    const std::vector<Note*> ranked = notesHighestToLowest(note->chord());
+    const size_t index = static_cast<size_t>(positionFromHighest - 1);
+    return index < ranked.size() && ranked[index] == note;
+}
 
-    if (currentStaff >= 0 && currentStaff != noteStaff) {
-        const std::string switched = choosePartForStaff(score, noteStaff, targetId);
-        if (switched.empty()) {
+std::unordered_set<std::string> PracticeEmphasisData::collectPartNoteEids(const Score* score, const std::string& partId) const
+{
+    std::unordered_set<std::string> eids;
+    if (!score || partId.empty()) {
+        return eids;
+    }
+    Score* writable = const_cast<Score*>(score);
+    Score* source = writable->masterScore() ? writable->masterScore() : writable;
+    forEachScoreNote(source, [&](Note* note) {
+        Note* master = writableMasterNote(note);
+        if (!master || !partContains(master, partId)) {
             return;
         }
-        targetId = switched;
-    } else if (targetId.empty()) {
-        targetId = choosePartForStaff(score, noteStaff, {});
-        if (targetId.empty()) {
-            return;
-        }
+        collectTiedEids(master, eids);
+    });
+    return eids;
+}
+
+void PracticeEmphasisData::applyMembershipOp(const Score* score, PartRule& target, const std::unordered_set<std::string>& sourceEids,
+                                             MembershipOp op)
+{
+    if (!score) {
+        return;
+    }
+    Score* writable = const_cast<Score*>(score);
+    Score* source = writable->masterScore() ? writable->masterScore() : writable;
+
+    if (op == MembershipOp::Replace) {
+        std::vector<std::string> added;
+        std::vector<std::string> removed;
+        forEachScoreNote(source, [&](Note* note) {
+            Note* writableNote = writableMasterNote(note);
+            if (!writableNote) {
+                return;
+            }
+            const std::string eid = assignNoteEid(writableNote);
+            if (eid.empty()) {
+                return;
+            }
+            const bool inSource = sourceEids.find(eid) != sourceEids.end();
+            std::unordered_set<std::string> visiting;
+            const bool inBase = baseContains(target, writableNote, visiting);
+            if (inSource && !inBase) {
+                added.push_back(eid);
+            } else if (!inSource && inBase) {
+                removed.push_back(eid);
+            }
+        });
+        normalizeEidList(added);
+        normalizeEidList(removed);
+        target.added = std::move(added);
+        target.removed = std::move(removed);
+        return;
     }
 
-    PartRule* part = ensurePart(score, targetId);
+    const bool assign = op == MembershipOp::Add;
+    forEachScoreNote(source, [&](Note* note) {
+        Note* writableNote = writableMasterNote(note);
+        if (!writableNote) {
+            return;
+        }
+        const std::string eid = noteEid(writableNote);
+        if (eid.empty() || sourceEids.find(eid) == sourceEids.end()) {
+            return;
+        }
+        setMembership(target, writableNote, assign);
+    });
+}
+
+bool PracticeEmphasisData::assignNotes(const Score* score, const std::string& partId, const std::vector<Note*>& notes, bool assign)
+{
+    if (!score || partId.empty() || notes.empty()) {
+        return false;
+    }
+    PartRule* part = ensurePart(score, partId);
     if (!part) {
-        part = findPart(targetId);
+        part = findPart(partId);
     }
     if (!part) {
-        return;
+        return false;
     }
 
     const Document before = m_document;
-    m_document.editingPartId = targetId;
-    toggleMembership(*part, note);
-    commitToScoreUndo(score, before, muse::TranslatableString("undoableAction", "Edit practice emphasis"));
+    for (Note* note : notes) {
+        Note* writable = writableMasterNote(note);
+        if (writable) {
+            setMembership(*part, writable, assign);
+        }
+    }
+    const muse::TranslatableString actionName = assign
+                                                ? muse::TranslatableString("undoableAction", "Assign practice emphasis notes")
+                                                : muse::TranslatableString("undoableAction", "Unassign practice emphasis notes");
+    commitToScoreUndo(score, before, actionName);
+    return !(before == m_document);
+}
+
+bool PracticeEmphasisData::applyStaffChordPosition(const Score* score, const std::string& targetId, int staffIndex, int positionFromHighest,
+                                                   MembershipOp op)
+{
+    if (!score || targetId.empty() || staffIndex < 0 || positionFromHighest < 1
+        || positionFromHighest > MAX_CHORD_POSITION) {
+        return false;
+    }
+    PartRule* target = ensurePart(score, targetId);
+    if (!target) {
+        target = findPart(targetId);
+    }
+    if (!target) {
+        return false;
+    }
+
+    Score* writable = const_cast<Score*>(score);
+    Score* source = writable->masterScore() ? writable->masterScore() : writable;
+    if (staffIndex >= static_cast<int>(source->nstaves())) {
+        return false;
+    }
+
+    std::unordered_set<std::string> sourceEids;
+    for (Measure* measure = source->firstMeasure(); measure; measure = measure->nextMeasure()) {
+        for (Segment* segment = measure->first(SegmentType::ChordRest); segment;
+             segment = segment->next(SegmentType::ChordRest)) {
+            for (track_idx_t track = 0; track < source->ntracks(); ++track) {
+                EngravingItem* element = segment->element(track);
+                if (!element || !element->isChord()) {
+                    continue;
+                }
+                Chord* chord = toChord(element);
+                if (static_cast<int>(chord->staffIdx()) != staffIndex) {
+                    continue;
+                }
+                visitChordsIncludingGrace(chord, [&](Chord* item) {
+                    const std::vector<Note*> ranked = notesHighestToLowest(item);
+                    const size_t index = static_cast<size_t>(positionFromHighest - 1);
+                    if (index >= ranked.size()) {
+                        return;
+                    }
+                    Note* chosen = writableMasterNote(ranked[index]);
+                    if (chosen) {
+                        collectTiedEids(chosen, sourceEids);
+                    }
+                });
+            }
+        }
+    }
+
+    const Document before = m_document;
+    applyMembershipOp(score, *target, sourceEids, op);
+    commitToScoreUndo(score, before, actionNameForMembershipOp(op));
+    return !(before == m_document);
 }
 
 bool PracticeEmphasisData::appliesPlaybackMixing(const Note* note) const
@@ -1514,61 +1651,23 @@ void PracticeEmphasisData::commitToScoreUndo(const Score* score, const Document&
     }
 }
 
-bool PracticeEmphasisData::copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId)
+bool PracticeEmphasisData::copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId, MembershipOp op)
 {
     if (!score || targetId.empty() || sourceId.empty() || targetId == sourceId) {
         return false;
     }
-    PartRule* target = findPart(targetId);
-    if (!target || target->builtin) {
-        return false;
+    PartRule* target = ensurePart(score, targetId);
+    if (!target) {
+        target = findPart(targetId);
     }
-    if (!resolvePart(score, sourceId)) {
+    if (!target || !resolvePart(score, sourceId)) {
         return false;
     }
 
     const Document before = m_document;
-    std::vector<std::string> added;
-    std::vector<std::string> removed;
-    Score* writable = const_cast<Score*>(score);
-    Score* source = writable->masterScore() ? writable->masterScore() : writable;
-    for (Measure* measure = source->firstMeasure(); measure; measure = measure->nextMeasure()) {
-        for (Segment* segment = measure->first(SegmentType::ChordRest); segment; segment = segment->next(SegmentType::ChordRest)) {
-            for (track_idx_t track = 0; track < source->ntracks(); ++track) {
-                EngravingItem* element = segment->element(track);
-                if (!element || !element->isChord()) {
-                    continue;
-                }
-                visitChordNotes(toChord(element), [&](const Note* note) {
-                    Note* writableNote = writableMasterNote(const_cast<Note*>(note));
-                    if (!writableNote) {
-                        return;
-                    }
-                    const std::string eid = assignNoteEid(writableNote);
-                    if (eid.empty()) {
-                        return;
-                    }
-                    const bool inSource = partContains(writableNote, sourceId);
-                    std::unordered_set<std::string> visiting;
-                    const bool inBase = baseContains(*target, writableNote, visiting);
-                    if (inSource && !inBase) {
-                        added.push_back(eid);
-                    } else if (!inSource && inBase) {
-                        removed.push_back(eid);
-                    }
-                });
-            }
-        }
-    }
-    normalizeEidList(added);
-    normalizeEidList(removed);
-    if (target->added == added && target->removed == removed) {
-        return false;
-    }
-    target->added = std::move(added);
-    target->removed = std::move(removed);
-    commitToScoreUndo(score, before, muse::TranslatableString("undoableAction", "Copy practice emphasis part"));
-    return true;
+    applyMembershipOp(score, *target, collectPartNoteEids(score, sourceId), op);
+    commitToScoreUndo(score, before, actionNameForMembershipOp(op));
+    return !(before == m_document);
 }
 
 void PracticeEmphasisData::notifyListeners(bool nonUndoable)
@@ -1593,7 +1692,7 @@ int PracticeEmphasisData::highlightPaintRank(const EngravingItem* item)
     }
 
     const PracticeEmphasisData& data = master->practiceEmphasis();
-    if (!data.document().emphasisMode) {
+    if (!data.editingHighlights()) {
         return 0;
     }
 

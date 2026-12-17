@@ -24,6 +24,7 @@
 #include <QObject>
 #include <QVariantList>
 #include <qqmlintegration.h>
+#include <vector>
 
 #include "async/asyncable.h"
 #include "modularity/ioc.h"
@@ -34,6 +35,7 @@
 namespace mu::engraving {
 class MasterScore;
 class MeasureBase;
+class Note;
 class PracticeEmphasisData;
 }
 
@@ -67,6 +69,15 @@ class PracticeEmphasisPanelModel : public QObject, public muse::Contextable, pub
     Q_PROPERTY(QString copySourceId READ copySourceId WRITE setCopySourceId NOTIFY stateChanged)
     Q_PROPERTY(int copySourceIndex READ copySourceIndex NOTIFY stateChanged)
     Q_PROPERTY(bool canCopyFromPart READ canCopyFromPart NOTIFY stateChanged)
+    Q_PROPERTY(bool canAssignSelectedNotes READ canAssignSelectedNotes NOTIFY stateChanged)
+    Q_PROPERTY(QString copySourceKind READ copySourceKind WRITE setCopySourceKind NOTIFY stateChanged)
+    Q_PROPERTY(int copySourceKindIndex READ copySourceKindIndex NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList copyStaffOptions READ copyStaffOptions NOTIFY stateChanged)
+    Q_PROPERTY(int copyStaffIndex READ copyStaffIndex WRITE setCopyStaffIndex NOTIFY stateChanged)
+    Q_PROPERTY(int copyChordPosition READ copyChordPosition WRITE setCopyChordPosition NOTIFY stateChanged)
+    Q_PROPERTY(QString copyMode READ copyMode WRITE setCopyMode NOTIFY stateChanged)
+    Q_PROPERTY(int copyModeIndex READ copyModeIndex NOTIFY stateChanged)
+    Q_PROPERTY(bool canApplyCopySource READ canApplyCopySource NOTIFY stateChanged)
 
     QML_ELEMENT
 
@@ -87,6 +98,10 @@ public:
     Q_INVOKABLE void applyEditingPartParentId(const QString& partId, const QString& parentId);
     Q_INVOKABLE void togglePanel();
     Q_INVOKABLE void copyFromPart();
+    Q_INVOKABLE void applyCopySource();
+    Q_INVOKABLE void assignSelectedNotes();
+    Q_INVOKABLE void unassignSelectedNotes();
+    Q_INVOKABLE void setEditingHighlights(bool enabled);
     Q_INVOKABLE QString parentValueAt(int index) const;
     Q_INVOKABLE QString editingValueAt(int index) const;
 
@@ -114,6 +129,15 @@ public:
     QString copySourceId() const;
     int copySourceIndex() const;
     bool canCopyFromPart() const;
+    bool canAssignSelectedNotes() const;
+    QString copySourceKind() const;
+    int copySourceKindIndex() const;
+    QVariantList copyStaffOptions() const;
+    int copyStaffIndex() const;
+    int copyChordPosition() const;
+    QString copyMode() const;
+    int copyModeIndex() const;
+    bool canApplyCopySource() const;
 
     void setPlaybackActive(bool active);
     void setEmphasisMode(bool enabled);
@@ -125,10 +149,15 @@ public:
     void setSolo(bool enabled);
     void setOnlyAttenuateEmphasizedMeasures(bool enabled);
     void setCopySourceId(const QString& sourceId);
+    void setCopySourceKind(const QString& kind);
+    void setCopyStaffIndex(int index);
+    void setCopyChordPosition(int position);
+    void setCopyMode(const QString& mode);
 
     //! Unit tests attach a MasterScore without a QML/IoC stack. Unused in the app.
     void attachScoreForTesting(engraving::MasterScore* score);
     void setSelectionMeasuresForTesting(engraving::MeasureBase* from, engraving::MeasureBase* to);
+    void setSelectedNotesForTesting(const std::vector<engraving::Note*>& notes);
 
 signals:
     void stateChanged();
@@ -142,11 +171,18 @@ private:
 
     QString resolvedCopySourceId() const;
     int indexOfOptionValue(const QVariantList& options, const QString& value) const;
+    std::vector<engraving::Note*> selectedNotes() const;
 
     bool m_loaded = false;
+    bool m_editingHighlightsRequested = false;
     QString m_copySourceId;
+    QString m_copySourceKind = QStringLiteral("part");
+    QString m_copyMode = QStringLiteral("add");
+    int m_copyStaffIndex = 0;
+    int m_copyChordPosition = 1;
     engraving::MasterScore* m_testScore = nullptr;
     engraving::MeasureBase* m_testSelectionFrom = nullptr;
     engraving::MeasureBase* m_testSelectionTo = nullptr;
+    std::vector<engraving::Note*> m_testSelectedNotes;
 };
 }

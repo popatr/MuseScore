@@ -45,6 +45,7 @@
 #include "engraving/dom/part.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/segment.h"
+#include "engraving/dom/select.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/tie.h"
 #include "engraving/editing/transaction/undostack.h"
@@ -649,19 +650,19 @@ TEST_F(Engraving_PracticeEmphasisTests, EditsAndRangeChangeWhoIsLoud)
     EXPECT_FALSE(emphasis.isEmphasized(c5));
     EXPECT_FALSE(emphasis.isEmphasized(alto));
 
-    emphasis.editNote(d5);
+    emphasis.assignNotes(score, "S1", { d5 }, false);
     EXPECT_FALSE(emphasis.isEmphasized(d5));
     const PracticeEmphasisData::PartRule* soprano = findPart(emphasis.document().parts, "S1");
     ASSERT_TRUE(soprano);
     EXPECT_TRUE(std::find(soprano->removed.begin(), soprano->removed.end(), d5->eid().toStdString()) != soprano->removed.end());
 
-    emphasis.editNote(d5);
+    emphasis.assignNotes(score, "S1", { d5 }, true);
     EXPECT_TRUE(emphasis.isEmphasized(d5));
     soprano = findPart(emphasis.document().parts, "S1");
     ASSERT_TRUE(soprano);
     EXPECT_TRUE(soprano->removed.empty());
 
-    emphasis.editNote(c5);
+    emphasis.assignNotes(score, "S1", { c5 }, true);
     EXPECT_TRUE(emphasis.isEmphasized(c5));
     soprano = findPart(emphasis.document().parts, "S1");
     ASSERT_TRUE(soprano);
@@ -673,7 +674,7 @@ TEST_F(Engraving_PracticeEmphasisTests, EditsAndRangeChangeWhoIsLoud)
     EXPECT_TRUE(soprano->added.empty());
     EXPECT_TRUE(soprano->removed.empty());
 
-    emphasis.editNote(alto);
+    emphasis.assignNotes(score, "S1", { alto }, true);
     {
         const std::vector<HeardNote> women = heardNotes(loadPart(score, 0));
         expectHeard(women, 76, companion, 0, loud);
@@ -804,8 +805,8 @@ TEST_F(Engraving_PracticeEmphasisTests, SidecarRoundTripsInsideTheScoreAndLeaves
     ASSERT_TRUE(e5);
     const auto d5Color = d5->color();
     emphasis.setEditingPartId(score, "S1");
-    emphasis.editNote(d5);
-    emphasis.editNote(alto);
+    emphasis.assignNotes(score, "S1", { d5 }, false);
+    emphasis.assignNotes(score, "S1", { alto }, true);
     EXPECT_EQ(d5->color(), d5Color);
     EXPECT_FALSE(emphasis.isDefault());
 
@@ -908,13 +909,13 @@ TEST_F(Engraving_PracticeEmphasisTests, ChildInheritsParentNotesAndKeepsItsOwnRe
     EXPECT_FALSE(emphasis.isEmphasized(c5));
 
     emphasis.setEditingPartId(score, childId);
-    emphasis.editNote(e5);
+    emphasis.assignNotes(score, childId, { e5 }, false);
     EXPECT_FALSE(emphasis.partContains(e5, childId));
     EXPECT_TRUE(emphasis.partContains(e5, "S1"));
     EXPECT_FALSE(emphasis.isEmphasized(e5));
 
     emphasis.setEditingPartId(score, "S1");
-    emphasis.editNote(c5);
+    emphasis.assignNotes(score, "S1", { c5 }, true);
     EXPECT_TRUE(emphasis.partContains(c5, "S1"));
     EXPECT_TRUE(emphasis.partContains(c5, childId));
     EXPECT_TRUE(emphasis.isEmphasized(c5));
@@ -941,8 +942,8 @@ TEST_F(Engraving_PracticeEmphasisTests, PerPartEditsDoNotLeakAndUnionIsAcrossChe
     emphasis.setPartSelected(score, "S1", true);
     emphasis.setPartSelected(score, "S2", true);
     emphasis.setEditingPartId(score, "S1");
-    emphasis.editNote(d5);
-    emphasis.editNote(alto);
+    emphasis.assignNotes(score, "S1", { d5 }, false);
+    emphasis.assignNotes(score, "S1", { alto }, true);
 
     EXPECT_FALSE(emphasis.partContains(d5, "S1"));
     EXPECT_TRUE(emphasis.partContains(d5, "S2"));
@@ -959,7 +960,7 @@ TEST_F(Engraving_PracticeEmphasisTests, PerPartEditsDoNotLeakAndUnionIsAcrossChe
     EXPECT_TRUE(soloId.size() > 0);
     EXPECT_FALSE(emphasis.partContains(e5, soloId));
     emphasis.setEditingPartId(score, soloId);
-    emphasis.editNote(c5);
+    emphasis.assignNotes(score, soloId, { c5 }, true);
     EXPECT_TRUE(emphasis.partContains(c5, soloId));
     EXPECT_FALSE(emphasis.partContains(c5, "S1"));
     EXPECT_FALSE(emphasis.isEmphasized(c5));
@@ -976,7 +977,7 @@ TEST_F(Engraving_PracticeEmphasisTests, PerPartEditsDoNotLeakAndUnionIsAcrossChe
     delete score;
 }
 
-TEST_F(Engraving_PracticeEmphasisTests, ClickSwitchesEditingPartByStaffAndManualPartsStayPut)
+TEST_F(Engraving_PracticeEmphasisTests, AssignSelectedDoesNotSwitchEditingPart)
 {
     MasterScore* score = ScoreRW::readScore(SCORE_FILE);
     ASSERT_TRUE(score);
@@ -994,34 +995,33 @@ TEST_F(Engraving_PracticeEmphasisTests, ClickSwitchesEditingPartByStaffAndManual
     PracticeEmphasisData& emphasis = score->practiceEmphasis();
     emphasis.setPartSelected(score, "S1", true);
     emphasis.setEditingPartId(score, "S1");
-    emphasis.setEmphasisMode(true);
+    emphasis.setEditingHighlights(true);
 
-    emphasis.editNote(alto);
+    EXPECT_TRUE(emphasis.assignNotes(score, "S1", { alto }, true));
     EXPECT_EQ(emphasis.document().editingPartId, "S1");
     EXPECT_TRUE(emphasis.partContains(alto, "S1"));
     EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::Edited);
     EXPECT_EQ(emphasis.noteHighlight(alto), PracticeEmphasisData::Highlight::EditedAdded);
 
-    emphasis.editNote(tenor);
-    EXPECT_EQ(emphasis.document().editingPartId, "T1");
-    EXPECT_FALSE(emphasis.partContains(tenor, "S1"));
+    EXPECT_TRUE(emphasis.assignNotes(score, "S1", { tenor }, true));
+    EXPECT_EQ(emphasis.document().editingPartId, "S1");
+    EXPECT_TRUE(emphasis.partContains(tenor, "S1"));
     EXPECT_FALSE(emphasis.partContains(tenor, "T1"));
-    EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::OtherLoud);
-    EXPECT_EQ(emphasis.noteHighlight(tenor), PracticeEmphasisData::Highlight::None);
+    EXPECT_EQ(emphasis.noteHighlight(tenor), PracticeEmphasisData::Highlight::EditedAdded);
 
     ASSERT_TRUE(score->undoStack());
     score->undoRedo(true, nullptr);
-    EXPECT_EQ(emphasis.document().editingPartId, "T1");
-    EXPECT_TRUE(emphasis.partContains(tenor, "T1"));
+    EXPECT_EQ(emphasis.document().editingPartId, "S1");
+    EXPECT_FALSE(emphasis.partContains(tenor, "S1"));
     score->undoRedo(false, nullptr);
-    EXPECT_EQ(emphasis.document().editingPartId, "T1");
-    EXPECT_FALSE(emphasis.partContains(tenor, "T1"));
+    EXPECT_EQ(emphasis.document().editingPartId, "S1");
+    EXPECT_TRUE(emphasis.partContains(tenor, "S1"));
 
     const std::string manualId = emphasis.addCustomPart(score, "Picked notes", {});
-    emphasis.editNote(tenor);
+    EXPECT_TRUE(emphasis.assignNotes(score, manualId, { tenor }, true));
     EXPECT_EQ(emphasis.document().editingPartId, manualId);
     EXPECT_TRUE(emphasis.partContains(tenor, manualId));
-    EXPECT_FALSE(emphasis.partContains(tenor, "T1"));
+    EXPECT_TRUE(emphasis.partContains(tenor, "S1"));
 
     delete score;
 }
@@ -1197,7 +1197,7 @@ TEST_F(Engraving_PracticeEmphasisTests, AddedNotesHighlightAsEditedAdded)
     ASSERT_TRUE(alto);
 
     PracticeEmphasisData& emphasis = score->practiceEmphasis();
-    emphasis.setEmphasisMode(true);
+    emphasis.setEditingHighlights(true);
     emphasis.setPartSelected(score, "S1", true);
     emphasis.setPartSelected(score, "S2", true);
     emphasis.setEditingPartId(score, "S1");
@@ -1206,12 +1206,12 @@ TEST_F(Engraving_PracticeEmphasisTests, AddedNotesHighlightAsEditedAdded)
     EXPECT_EQ(emphasis.noteHighlight(c5), PracticeEmphasisData::Highlight::OtherLoud);
     EXPECT_EQ(emphasis.noteHighlight(alto), PracticeEmphasisData::Highlight::None);
 
-    emphasis.editNote(alto);
+    emphasis.assignNotes(score, "S1", { alto }, true);
     EXPECT_TRUE(emphasis.partContains(alto, "S1"));
     EXPECT_EQ(emphasis.noteHighlight(alto), PracticeEmphasisData::Highlight::EditedAdded);
     EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::Edited);
 
-    emphasis.editNote(e5);
+    emphasis.assignNotes(score, "S1", { e5 }, false);
     EXPECT_FALSE(emphasis.partContains(e5, "S1"));
     EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::None);
     EXPECT_EQ(emphasis.noteHighlight(alto), PracticeEmphasisData::Highlight::EditedAdded);
@@ -1219,7 +1219,7 @@ TEST_F(Engraving_PracticeEmphasisTests, AddedNotesHighlightAsEditedAdded)
     delete score;
 }
 
-TEST_F(Engraving_PracticeEmphasisTests, ClickAppliesClickedMembershipToTiedNotes)
+TEST_F(Engraving_PracticeEmphasisTests, AssignAppliesMembershipToTiedNotes)
 {
     MasterScore* score = ScoreRW::readScore(SCORE_FILE);
     ASSERT_TRUE(score);
@@ -1234,7 +1234,7 @@ TEST_F(Engraving_PracticeEmphasisTests, ClickAppliesClickedMembershipToTiedNotes
     EXPECT_TRUE(emphasis.partContains(e5, "S1"));
     EXPECT_TRUE(emphasis.partContains(d5, "S1"));
 
-    emphasis.editNote(d5);
+    EXPECT_TRUE(emphasis.assignNotes(score, "S1", { d5 }, false));
     EXPECT_FALSE(emphasis.partContains(d5, "S1"));
     EXPECT_TRUE(emphasis.partContains(e5, "S1"));
 
@@ -1245,7 +1245,7 @@ TEST_F(Engraving_PracticeEmphasisTests, ClickAppliesClickedMembershipToTiedNotes
     e5->setTieFor(tie);
     d5->setTieBack(tie);
 
-    emphasis.editNote(e5);
+    EXPECT_TRUE(emphasis.assignNotes(score, "S1", { e5 }, false));
     EXPECT_FALSE(emphasis.partContains(e5, "S1"));
     EXPECT_FALSE(emphasis.partContains(d5, "S1"));
 
@@ -1378,9 +1378,9 @@ TEST_F(Engraving_PracticeEmphasisTests, UndoRedoClicksResetAndDropsRedoTail)
     EXPECT_FALSE(score->undoStack()->canUndo());
     EXPECT_FALSE(score->undoStack()->canRedo());
 
-    emphasis.editNote(d5);
+    emphasis.assignNotes(score, "S1", { d5 }, false);
     EXPECT_FALSE(emphasis.partContains(d5, "S1"));
-    emphasis.editNote(c5);
+    emphasis.assignNotes(score, "S1", { c5 }, true);
     EXPECT_TRUE(emphasis.partContains(c5, "S1"));
     EXPECT_TRUE(score->undoStack()->canUndo());
 
@@ -1407,7 +1407,7 @@ TEST_F(Engraving_PracticeEmphasisTests, UndoRedoClicksResetAndDropsRedoTail)
 
     score->undoRedo(true, nullptr);
     EXPECT_TRUE(emphasis.partContains(c5, "S1"));
-    emphasis.editNote(alto);
+    emphasis.assignNotes(score, "S1", { alto }, true);
     EXPECT_TRUE(emphasis.partContains(alto, "S1"));
     EXPECT_TRUE(emphasis.partContains(c5, "S1"));
     EXPECT_FALSE(score->undoStack()->canRedo());
@@ -1694,7 +1694,12 @@ TEST_F(Engraving_PracticeEmphasisTests, CopyFromPartIsOneUndoableStep)
     EXPECT_TRUE(emphasis.partContains(e5, childId));
     EXPECT_TRUE(emphasis.partContains(d5, childId));
     EXPECT_FALSE(emphasis.partContains(c5, childId));
-    EXPECT_FALSE(emphasis.copyFromPart(score, "S1", "S2"));
+    EXPECT_TRUE(emphasis.copyFromPart(score, "S1", "S2"));
+    EXPECT_FALSE(emphasis.partContains(e5, "S1"));
+    EXPECT_TRUE(emphasis.partContains(c5, "S1"));
+    score->undoRedo(true, nullptr);
+    EXPECT_TRUE(emphasis.partContains(e5, "S1"));
+    EXPECT_FALSE(emphasis.partContains(c5, "S1"));
 
     EXPECT_TRUE(emphasis.copyFromPart(score, childId, "S2"));
     EXPECT_FALSE(emphasis.partContains(e5, childId));
@@ -1741,7 +1746,7 @@ TEST_F(Engraving_PracticeEmphasisTests, EmphasisEditsShareTheScoreUndoStack)
     PracticeEmphasisData& emphasis = score->practiceEmphasis();
     emphasis.setPartSelected(score, "S1", true);
     emphasis.setEditingPartId(score, "S1");
-    emphasis.editNote(d5);
+    emphasis.assignNotes(score, "S1", { d5 }, false);
     EXPECT_FALSE(emphasis.partContains(d5, "S1"));
     EXPECT_TRUE(score->undoStack()->canUndo());
 
@@ -1774,10 +1779,10 @@ TEST_F(Engraving_PracticeEmphasisTests, MissingNoteEditsStayDormantUntilSameEidR
     ASSERT_TRUE(alto);
 
     PracticeEmphasisData& emphasis = score->practiceEmphasis();
-    emphasis.setEmphasisMode(true);
+    emphasis.setEditingHighlights(true);
     emphasis.setPartSelected(score, "S1", true);
     emphasis.setEditingPartId(score, "S1");
-    emphasis.editNote(alto);
+    emphasis.assignNotes(score, "S1", { alto }, true);
     ASSERT_TRUE(alto->eid().isValid());
     const std::string altoEid = alto->eid().toStdString();
     EXPECT_TRUE(emphasis.partContains(alto, "S1"));
@@ -2022,7 +2027,7 @@ TEST_F(Engraving_PracticeEmphasisTests, EmphasizedUnisonPaintsAboveUnemphasizedV
     EXPECT_TRUE(elementLessThan(emphasized, covering));
 
     PracticeEmphasisData& emphasis = score->practiceEmphasis();
-    emphasis.setEmphasisMode(true);
+    emphasis.setEditingHighlights(true);
     emphasis.setPartSelected(score, "T1", true);
     emphasis.setEditingPartId(score, "T1");
     EXPECT_EQ(emphasis.noteHighlight(emphasized), PracticeEmphasisData::Highlight::Edited);
@@ -2117,6 +2122,170 @@ TEST_F(Engraving_PracticeEmphasisTests, B2OnlyAttenuatesOtherPartVoicesAndUnison
 
     EXPECT_GT(curveOut(bass.dynamics, makeLayerIdx(bassCompanion, 1)), curveOut(bass.dynamics, makeLayerIdx(1, 0)));
     EXPECT_LT(curveOut(bass.dynamics, makeLayerIdx(1, 2)), curveOut(bass.dynamics, makeLayerIdx(bassCompanion, 1)));
+
+    delete score;
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, SidecarEmphasisModeDoesNotDriveHighlights)
+{
+    MasterScore* score = ScoreRW::readScore(SCORE_FILE);
+    ASSERT_TRUE(score);
+
+    Note* e5 = findPitch(score, 76);
+    ASSERT_TRUE(e5);
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    emphasis.setEditingPartId(score, "S1");
+    emphasis.setPartSelected(score, "S1", true);
+    emphasis.setEmphasisMode(true);
+    EXPECT_TRUE(emphasis.document().emphasisMode);
+    EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::None);
+
+    emphasis.setEditingHighlights(true);
+    EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::Edited);
+
+    emphasis.setEmphasisMode(false);
+    EXPECT_FALSE(emphasis.document().emphasisMode);
+    EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::Edited);
+
+    emphasis.setEditingHighlights(false);
+    EXPECT_EQ(emphasis.noteHighlight(e5), PracticeEmphasisData::Highlight::None);
+
+    PracticeEmphasisData loaded;
+    const muse::ByteArray json(
+        "{"
+        "\"version\":4,"
+        "\"emphasisMode\":true,"
+        "\"editingPartId\":\"S1\","
+        "\"parts\":[{\"id\":\"S1\",\"name\":\"1st soprano\",\"staffIndex\":0,\"voice\":0,\"role\":\"top\",\"selected\":true,\"builtin\":true}]"
+        "}");
+    EXPECT_TRUE(loaded.fromJson(json));
+    EXPECT_TRUE(loaded.document().emphasisMode);
+    EXPECT_FALSE(loaded.editingHighlights());
+
+    delete score;
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, AssignSelectedNotesIsOneUndoableStep)
+{
+    MasterScore* score = ScoreRW::readScore(SCORE_FILE);
+    ASSERT_TRUE(score);
+    ASSERT_TRUE(score->undoStack());
+
+    Note* e5 = findPitch(score, 76);
+    Note* c5 = findPitch(score, 72);
+    Note* alto = findPitch(score, 67);
+    ASSERT_TRUE(e5);
+    ASSERT_TRUE(c5);
+    ASSERT_TRUE(alto);
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    emphasis.setEditingPartId(score, "S1");
+    EXPECT_FALSE(emphasis.assignNotes(score, "S1", {}, true));
+    EXPECT_FALSE(emphasis.assignNotes(score, {}, { c5 }, true));
+
+    score->select(c5, SelectType::SINGLE, 0);
+    score->select(alto, SelectType::ADD, 0);
+    const std::vector<Note*> notes = score->selection().noteList();
+    ASSERT_GE(notes.size(), 2u);
+
+    EXPECT_FALSE(emphasis.partContains(c5, "S1"));
+    EXPECT_FALSE(emphasis.partContains(alto, "S1"));
+    EXPECT_TRUE(emphasis.assignNotes(score, "S1", notes, true));
+    EXPECT_TRUE(emphasis.partContains(c5, "S1"));
+    EXPECT_TRUE(emphasis.partContains(alto, "S1"));
+    EXPECT_TRUE(emphasis.partContains(e5, "S1"));
+    EXPECT_TRUE(score->undoStack()->canUndo());
+
+    score->undoRedo(true, nullptr);
+    EXPECT_FALSE(emphasis.partContains(c5, "S1"));
+    EXPECT_FALSE(emphasis.partContains(alto, "S1"));
+    EXPECT_TRUE(emphasis.partContains(e5, "S1"));
+
+    score->undoRedo(false, nullptr);
+    EXPECT_TRUE(emphasis.assignNotes(score, "S1", { c5, alto }, false));
+    EXPECT_FALSE(emphasis.partContains(c5, "S1"));
+    EXPECT_FALSE(emphasis.partContains(alto, "S1"));
+
+    delete score;
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, CopyFromPartAddAndSubtract)
+{
+    MasterScore* score = ScoreRW::readScore(SCORE_FILE);
+    ASSERT_TRUE(score);
+    ASSERT_TRUE(score->undoStack());
+
+    Note* e5 = findPitch(score, 76);
+    Note* c5 = findPitch(score, 72);
+    Note* d5 = findPitch(score, 74);
+    ASSERT_TRUE(e5);
+    ASSERT_TRUE(c5);
+    ASSERT_TRUE(d5);
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    emphasis.setEditingPartId(score, "S1");
+    const std::string childId = emphasis.addCustomPart(score, "from add", "S1");
+    EXPECT_TRUE(emphasis.partContains(e5, childId));
+    EXPECT_FALSE(emphasis.partContains(c5, childId));
+
+    EXPECT_TRUE(emphasis.copyFromPart(score, childId, "S2", PracticeEmphasisData::MembershipOp::Add));
+    EXPECT_TRUE(emphasis.partContains(e5, childId));
+    EXPECT_TRUE(emphasis.partContains(c5, childId));
+    EXPECT_TRUE(emphasis.partContains(d5, childId));
+
+    EXPECT_TRUE(emphasis.copyFromPart(score, childId, "S1", PracticeEmphasisData::MembershipOp::Subtract));
+    EXPECT_FALSE(emphasis.partContains(e5, childId));
+    EXPECT_TRUE(emphasis.partContains(c5, childId));
+
+    score->undoRedo(true, nullptr);
+    EXPECT_TRUE(emphasis.partContains(e5, childId));
+    EXPECT_TRUE(emphasis.partContains(c5, childId));
+
+    delete score;
+}
+
+TEST_F(Engraving_PracticeEmphasisTests, StaffChordPositionRanksHighestToLowestAndSkipsShortChords)
+{
+    MasterScore* score = ScoreRW::readScore(SCORE_FILE);
+    ASSERT_TRUE(score);
+
+    Note* e5 = findPitch(score, 76);
+    Note* c5 = findPitch(score, 72);
+    Note* d5 = findPitch(score, 74);
+    ASSERT_TRUE(e5);
+    ASSERT_TRUE(c5);
+    ASSERT_TRUE(d5);
+    ASSERT_EQ(e5->chord(), c5->chord());
+    EXPECT_TRUE(PracticeEmphasisData::noteMatchesChordPosition(e5, 1));
+    EXPECT_TRUE(PracticeEmphasisData::noteMatchesChordPosition(c5, 2));
+    EXPECT_FALSE(PracticeEmphasisData::noteMatchesChordPosition(e5, 2));
+    EXPECT_FALSE(PracticeEmphasisData::noteMatchesChordPosition(c5, 1));
+    EXPECT_FALSE(PracticeEmphasisData::noteMatchesChordPosition(e5, 3));
+    EXPECT_TRUE(PracticeEmphasisData::noteMatchesChordPosition(d5, 1));
+    EXPECT_FALSE(PracticeEmphasisData::noteMatchesChordPosition(d5, 2));
+
+    const std::vector<Note*> ranked = PracticeEmphasisData::notesHighestToLowest(e5->chord());
+    ASSERT_EQ(ranked.size(), 2u);
+    EXPECT_EQ(ranked.front(), e5);
+    EXPECT_EQ(ranked.back(), c5);
+
+    PracticeEmphasisData& emphasis = score->practiceEmphasis();
+    const std::string pickedId = emphasis.addCustomPart(score, "staff tops", {});
+    EXPECT_FALSE(emphasis.partContains(e5, pickedId));
+    EXPECT_TRUE(emphasis.applyStaffChordPosition(score, pickedId, 0, 1, PracticeEmphasisData::MembershipOp::Add));
+    EXPECT_TRUE(emphasis.partContains(e5, pickedId));
+    EXPECT_FALSE(emphasis.partContains(c5, pickedId));
+    EXPECT_TRUE(emphasis.partContains(d5, pickedId));
+
+    EXPECT_TRUE(emphasis.applyStaffChordPosition(score, pickedId, 0, 2, PracticeEmphasisData::MembershipOp::Add));
+    EXPECT_TRUE(emphasis.partContains(c5, pickedId));
+    EXPECT_FALSE(emphasis.applyStaffChordPosition(score, pickedId, 0, 3, PracticeEmphasisData::MembershipOp::Add));
+
+    EXPECT_TRUE(emphasis.applyStaffChordPosition(score, pickedId, 0, 1, PracticeEmphasisData::MembershipOp::Replace));
+    EXPECT_TRUE(emphasis.partContains(e5, pickedId));
+    EXPECT_FALSE(emphasis.partContains(c5, pickedId));
+    EXPECT_TRUE(emphasis.partContains(d5, pickedId));
 
     delete score;
 }

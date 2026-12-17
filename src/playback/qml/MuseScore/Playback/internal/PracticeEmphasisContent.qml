@@ -97,9 +97,18 @@ Item {
             if (parentDropdown) {
                 root.setDropdownIndex(parentDropdown, root.emphasisModel.editingPartParentIndex)
             }
-            if (copySourceDropdown) {
-                root.setDropdownIndex(copySourceDropdown, root.emphasisModel.copySourceIndex)
-            }
+        }
+        if (copySourceKindDropdown) {
+            root.setDropdownIndex(copySourceKindDropdown, root.emphasisModel.copySourceKindIndex)
+        }
+        if (copySourceDropdown) {
+            root.setDropdownIndex(copySourceDropdown, root.emphasisModel.copySourceIndex)
+        }
+        if (copyStaffDropdown) {
+            root.setDropdownIndex(copyStaffDropdown, root.emphasisModel.copyStaffIndex)
+        }
+        if (copyModeDropdown) {
+            root.setDropdownIndex(copyModeDropdown, root.emphasisModel.copyModeIndex)
         }
 
         root.syncingEditingFields = false
@@ -237,8 +246,14 @@ Item {
             spacing: 8
             visible: tabBar.currentIndex === 1
             onVisibleChanged: {
+                root.emphasisModel.setEditingHighlights(visible)
                 if (visible) {
                     Qt.callLater(root.syncEditingPartFields)
+                }
+            }
+            Component.onDestruction: {
+                if (root.emphasisModel) {
+                    root.emphasisModel.setEditingHighlights(false)
                 }
             }
 
@@ -256,7 +271,7 @@ Item {
                     navigation.panel: root.navigationPanel
                     navigation.order: root.editingNavStart
                     navigation.name: "EditingPartDropdown"
-                    navigation.accessible.description: qsTrc("playback", "Clicks in highlight mode add or remove notes on this part only.")
+                    navigation.accessible.description: qsTrc("playback", "Assign selected and Unassign selected change notes on this part only.")
                     onActivated: function(index, value) {
                         root.emphasisModel.editingPartId = root.emphasisModel.editingValueAt(index)
                         Qt.callLater(root.syncEditingPartFields)
@@ -338,7 +353,7 @@ Item {
                         navigation.panel: root.navigationPanel
                         navigation.order: root.editingNavStart + 4
                         navigation.name: "ParentPartDropdown"
-                        navigation.accessible.description: qsTrc("playback", "Notes this part inherits before its own added and removed clicks.")
+                        navigation.accessible.description: qsTrc("playback", "Notes this part inherits before its own added and removed notes.")
                         onModelChanged: Qt.callLater(root.syncEditingPartFields)
                         onActivated: function(index, value) {
                             if (root.syncingEditingFields) {
@@ -350,46 +365,163 @@ Item {
                         }
                     }
                 }
+            }
 
-                GridLayout {
+            StyledTextLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignLeft
+                text: qsTrc("playback", "Red highlight shows the part being edited. Select notes on the score, then Assign selected or Unassign selected. MuseScore Undo reverses a step.")
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: root.narrow ? 1 : 2
+                columnSpacing: 8
+                rowSpacing: 8
+
+                FlatButton {
                     Layout.fillWidth: true
-                    columns: root.narrow ? 1 : 3
-                    columnSpacing: 8
-                    rowSpacing: 8
+                    text: qsTrc("playback", "Assign selected")
+                    enabled: root.emphasisModel.canAssignSelectedNotes
+                    toolTipTitle: qsTrc("playback", "Assign selected")
+                    toolTipDescription: qsTrc("playback", "Add the currently selected notes to this part, including Ctrl/Shift, chord, and range selections. Tied notes stay aligned. MuseScore Undo reverses this step.")
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 5
+                    onClicked: root.emphasisModel.assignSelectedNotes()
+                }
 
-                    StyledTextLabel {
-                        text: qsTrc("playback", "Copy from")
-                    }
+                FlatButton {
+                    Layout.fillWidth: true
+                    text: qsTrc("playback", "Unassign selected")
+                    enabled: root.emphasisModel.canAssignSelectedNotes
+                    toolTipTitle: qsTrc("playback", "Unassign selected")
+                    toolTipDescription: qsTrc("playback", "Remove the currently selected notes from this part. Tied notes stay aligned. MuseScore Undo reverses this step.")
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 6
+                    onClicked: root.emphasisModel.unassignSelectedNotes()
+                }
+            }
 
-                    StyledDropdown {
-                        id: copySourceDropdown
-                        Layout.fillWidth: true
-                        enabled: root.emphasisModel.canCopyFromPart
-                        model: root.emphasisModel.copySourceOptions
-                        navigation.panel: root.navigationPanel
-                        navigation.order: root.editingNavStart + 5
-                        navigation.name: "CopySourceDropdown"
-                        navigation.accessible.description: qsTrc("playback", "Choose the part whose current notes will be copied onto this custom part.")
-                        onModelChanged: Qt.callLater(root.syncEditingPartFields)
-                        onActivated: function(index, value) {
-                            if (root.syncingEditingFields) {
-                                return
-                            }
-                            root.emphasisModel.copySourceId = value
-                            Qt.callLater(root.syncEditingPartFields)
+            GridLayout {
+                Layout.fillWidth: true
+                columns: root.narrow ? 1 : 2
+                columnSpacing: 8
+                rowSpacing: 8
+
+                StyledTextLabel {
+                    text: qsTrc("playback", "Copy from")
+                }
+
+                StyledDropdown {
+                    id: copySourceKindDropdown
+                    Layout.fillWidth: true
+                    enabled: root.emphasisModel.hasScore
+                    model: [
+                        { text: qsTrc("playback", "Part"), value: "part" },
+                        { text: qsTrc("playback", "Staff and chord position"), value: "staff" }
+                    ]
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 7
+                    navigation.name: "CopySourceKindDropdown"
+                    navigation.accessible.description: qsTrc("playback", "Copy notes from another part, or from a staff ranked highest to lowest in each chord.")
+                    onActivated: function(index, value) {
+                        if (root.syncingEditingFields) {
+                            return
                         }
+                        root.emphasisModel.copySourceKind = value
+                        Qt.callLater(root.syncEditingPartFields)
                     }
+                }
 
-                    FlatButton {
-                        Layout.fillWidth: root.narrow
-                        text: qsTrc("playback", "Copy")
-                        enabled: root.emphasisModel.canCopyFromPart
-                        toolTipTitle: qsTrc("playback", "Copy")
-                        toolTipDescription: qsTrc("playback", "Copy another part’s current notes onto this custom part as its own added and removed notes, relative to its parent or to none. MuseScore Undo reverses this step.")
-                        navigation.panel: root.navigationPanel
-                        navigation.order: root.editingNavStart + 6
-                        onClicked: root.emphasisModel.copyFromPart()
+                StyledDropdown {
+                    id: copySourceDropdown
+                    Layout.fillWidth: true
+                    visible: root.emphasisModel.copySourceKind !== "staff"
+                    enabled: root.emphasisModel.canCopyFromPart
+                    model: root.emphasisModel.copySourceOptions
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 8
+                    navigation.name: "CopySourceDropdown"
+                    navigation.accessible.description: qsTrc("playback", "Choose the part whose current notes will be copied onto this part.")
+                    onModelChanged: Qt.callLater(root.syncEditingPartFields)
+                    onActivated: function(index, value) {
+                        if (root.syncingEditingFields) {
+                            return
+                        }
+                        root.emphasisModel.copySourceId = value
+                        Qt.callLater(root.syncEditingPartFields)
                     }
+                }
+
+                StyledDropdown {
+                    id: copyStaffDropdown
+                    Layout.fillWidth: true
+                    visible: root.emphasisModel.copySourceKind === "staff"
+                    enabled: root.emphasisModel.hasScore
+                    model: root.emphasisModel.copyStaffOptions
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 8
+                    navigation.name: "CopyStaffDropdown"
+                    navigation.accessible.description: qsTrc("playback", "Choose the staff whose chords will be ranked highest to lowest.")
+                    onModelChanged: Qt.callLater(root.syncEditingPartFields)
+                    onActivated: function(index, value) {
+                        if (root.syncingEditingFields) {
+                            return
+                        }
+                        root.emphasisModel.copyStaffIndex = parseInt(value)
+                        Qt.callLater(root.syncEditingPartFields)
+                    }
+                }
+
+                IncrementalPropertyControl {
+                    Layout.preferredWidth: 72
+                    visible: root.emphasisModel.copySourceKind === "staff"
+                    currentValue: root.emphasisModel.copyChordPosition
+                    minValue: 1
+                    maxValue: 8
+                    step: 1
+                    decimals: 0
+                    enabled: root.emphasisModel.hasScore
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 9
+                    navigation.accessible.description: qsTrc("playback", "1 is the highest note of each chord on that staff. Chords shorter than this number are skipped. Equal pitches keep written order.")
+                    onValueEdited: function(newValue) {
+                        root.emphasisModel.copyChordPosition = newValue
+                    }
+                }
+
+                StyledDropdown {
+                    id: copyModeDropdown
+                    Layout.fillWidth: true
+                    enabled: root.emphasisModel.hasScore
+                    model: [
+                        { text: qsTrc("playback", "Add"), value: "add" },
+                        { text: qsTrc("playback", "Subtract"), value: "subtract" },
+                        { text: qsTrc("playback", "Replace"), value: "replace" }
+                    ]
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 10
+                    navigation.name: "CopyModeDropdown"
+                    navigation.accessible.description: qsTrc("playback", "Add keeps current notes and includes the source. Subtract removes the source. Replace makes this part match the source.")
+                    onActivated: function(index, value) {
+                        if (root.syncingEditingFields) {
+                            return
+                        }
+                        root.emphasisModel.copyMode = value
+                        Qt.callLater(root.syncEditingPartFields)
+                    }
+                }
+
+                FlatButton {
+                    Layout.fillWidth: true
+                    text: qsTrc("playback", "Apply")
+                    enabled: root.emphasisModel.canApplyCopySource
+                    toolTipTitle: qsTrc("playback", "Apply")
+                    toolTipDescription: qsTrc("playback", "Apply the chosen source with Add, Subtract, or Replace. Tied notes stay aligned. MuseScore Undo reverses this step.")
+                    navigation.panel: root.navigationPanel
+                    navigation.order: root.editingNavStart + 11
+                    onClicked: root.emphasisModel.applyCopySource()
                 }
             }
 
@@ -400,9 +532,9 @@ Item {
                 text: qsTrc("playback", "Reset this part’s edits")
                 enabled: root.emphasisModel.hasScore
                 toolTipTitle: qsTrc("playback", "Reset this part’s edits")
-                toolTipDescription: qsTrc("playback", "Remove only this part’s added and removed clicks. Notes from the rule or parent come back.")
+                toolTipDescription: qsTrc("playback", "Remove only this part’s added and removed notes. Notes from the rule or parent come back.")
                 navigation.panel: root.navigationPanel
-                navigation.order: root.editingNavStart + 7
+                navigation.order: root.editingNavStart + 12
                 onClicked: root.emphasisModel.resetEditingPartEdits()
             }
         }
@@ -426,24 +558,11 @@ Item {
             }
 
             CheckBox {
-                text: qsTrc("playback", "Highlight notes and click to edit")
-                checked: root.emphasisModel.emphasisMode
-                enabled: root.emphasisModel.hasScore
-                navigation.panel: root.navigationPanel
-                navigation.order: root.navigationOrderStart + 1
-                navigation.accessible.description: qsTrc("playback", "Show the edited part in red, a pale highlight behind notes you added, and faded orange for other loud notes. Click a note to add or remove it on that part only.")
-                onHoveredChanged: root.showCheckBoxTooltip(this, qsTrc("playback", "Highlight notes and click to edit"),
-                                                           navigation.accessible.description)
-                onPressedChanged: root.hideCheckBoxTooltipOnPress(this)
-                onClicked: root.emphasisModel.emphasisMode = !checked
-            }
-
-            CheckBox {
                 text: qsTrc("playback", "Solo")
                 checked: root.emphasisModel.solo
                 enabled: root.emphasisModel.hasScore
                 navigation.panel: root.navigationPanel
-                navigation.order: root.navigationOrderStart + 2
+                navigation.order: root.navigationOrderStart + 1
                 navigation.accessible.description: qsTrc("playback", "Playback and export use only the part being edited. Other notes are muted. Checked parts stay as they are.")
                 onHoveredChanged: root.showCheckBoxTooltip(this, qsTrc("playback", "Solo"),
                                                            navigation.accessible.description)
@@ -456,7 +575,7 @@ Item {
                 checked: root.emphasisModel.onlyAttenuateEmphasizedMeasures
                 enabled: root.emphasisModel.hasScore
                 navigation.panel: root.navigationPanel
-                navigation.order: root.navigationOrderStart + 3
+                navigation.order: root.navigationOrderStart + 2
                 navigation.accessible.description: qsTrc("playback", "Measures with no emphasized note play at written balance. Measures that contain at least one emphasized note still boost those notes and attenuate the rest. Solo mutes other notes only in those measures.")
                 onHoveredChanged: root.showCheckBoxTooltip(this, qsTrc("playback", "Only attenuate measures that contain emphasized notes"),
                                                            navigation.accessible.description)
@@ -484,7 +603,7 @@ Item {
                     measureUnitsSymbol: qsTrc("playback", "dB")
                     enabled: root.emphasisModel.hasScore
                     navigation.panel: root.navigationPanel
-                    navigation.order: root.navigationOrderStart + 4
+                    navigation.order: root.navigationOrderStart + 3
                     navigation.accessible.description: qsTrc("playback", "Gain in decibels for notes that belong to a checked part.")
                     onValueEdited: function(newValue) {
                         root.emphasisModel.emphasizedDb = newValue
@@ -505,7 +624,7 @@ Item {
                     measureUnitsSymbol: qsTrc("playback", "dB")
                     enabled: root.emphasisModel.hasScore
                     navigation.panel: root.navigationPanel
-                    navigation.order: root.navigationOrderStart + 5
+                    navigation.order: root.navigationOrderStart + 4
                     navigation.accessible.description: qsTrc("playback", "Gain in decibels for notes that do not belong to any checked part.")
                     onValueEdited: function(newValue) {
                         root.emphasisModel.otherDb = newValue
@@ -532,7 +651,7 @@ Item {
                     decimals: 0
                     enabled: root.emphasisModel.hasScore
                     navigation.panel: root.navigationPanel
-                    navigation.order: root.navigationOrderStart + 6
+                    navigation.order: root.navigationOrderStart + 5
                     navigation.accessible.description: qsTrc("playback", "First measure of the emphasis range. 0 is the whole score.")
                     onValueEdited: function(newValue) {
                         root.emphasisModel.fromMeasure = newValue
@@ -552,7 +671,7 @@ Item {
                     decimals: 0
                     enabled: root.emphasisModel.hasScore
                     navigation.panel: root.navigationPanel
-                    navigation.order: root.navigationOrderStart + 7
+                    navigation.order: root.navigationOrderStart + 6
                     navigation.accessible.description: qsTrc("playback", "Last measure of the emphasis range. 0 is the whole score.")
                     onValueEdited: function(newValue) {
                         root.emphasisModel.toMeasure = newValue
@@ -566,7 +685,7 @@ Item {
                     toolTipTitle: qsTrc("playback", "From Selection")
                     toolTipDescription: qsTrc("playback", "Set the measure range from the current score selection.")
                     navigation.panel: root.navigationPanel
-                    navigation.order: root.navigationOrderStart + 8
+                    navigation.order: root.navigationOrderStart + 7
                     onClicked: root.emphasisModel.useSelectionRange()
                 }
 
@@ -577,7 +696,7 @@ Item {
                     toolTipTitle: qsTrc("playback", "All")
                     toolTipDescription: qsTrc("playback", "Clear the measure range so emphasis uses the whole score.")
                     navigation.panel: root.navigationPanel
-                    navigation.order: root.navigationOrderStart + 9
+                    navigation.order: root.navigationOrderStart + 8
                     onClicked: root.emphasisModel.clearMeasureRange()
                 }
             }
@@ -586,7 +705,7 @@ Item {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignLeft
-                text: qsTrc("playback", "0 is the whole score. Highlight is red for the part being edited; a pale mark sits behind notes you added. Other loud notes are faded.")
+                text: qsTrc("playback", "0 is the whole score. On the Editing tab, the part being edited is red; a pale mark sits behind notes you added. Other loud notes are faded.")
             }
         }
     }
