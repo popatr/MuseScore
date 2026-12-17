@@ -126,6 +126,9 @@ void NotationPlayback::init()
             reload();
             m_notationChanged.send(muse::RectF());
         }, muse::async::Asyncable::Mode::SetReplace);
+        master->practiceEmphasis().highlightsChanged().onReceive(this, [this]() {
+            m_notationChanged.send(muse::RectF());
+        }, muse::async::Asyncable::Mode::SetReplace);
     }
 }
 

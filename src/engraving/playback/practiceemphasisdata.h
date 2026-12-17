@@ -31,6 +31,7 @@
 #include "global/types/translatablestring.h"
 
 namespace mu::engraving {
+class Chord;
 class EngravingItem;
 class Measure;
 class Note;
@@ -51,6 +52,7 @@ public:
     static constexpr float DEFAULT_OTHER_DB = -15.f;
     static constexpr float SOLO_MUTE_DB = -60.f;
     static constexpr int CURRENT_VERSION = 4;
+    static constexpr int MAX_CHORD_POSITION = 8;
 
     enum class Role {
         Any,
@@ -71,12 +73,18 @@ public:
     };
 
     // EditedAdded uses the same note color as Edited. NotationPainting draws a
-    // screen-only highlighter behind those noteheads when highlight mode is on.
+    // screen-only highlighter behind those noteheads while the Editing tab is open.
     enum class Highlight {
         None,
         Edited,
         EditedAdded,
         OtherLoud
+    };
+
+    enum class MembershipOp {
+        Add,
+        Subtract,
+        Replace
     };
 
     struct PartRule {
@@ -141,7 +149,16 @@ public:
     std::string addCustomPart(const Score* score, const std::string& name = {}, const std::string& parentId = {});
     bool deletePart(const std::string& id);
     void resetPartEdits(const Score* score, const std::string& id);
-    bool copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId);
+    bool copyFromPart(const Score* score, const std::string& targetId, const std::string& sourceId,
+                      MembershipOp op = MembershipOp::Replace);
+    bool assignNotes(const Score* score, const std::string& partId, const std::vector<Note*>& notes, bool assign);
+    bool applyStaffChordPosition(const Score* score, const std::string& targetId, int staffIndex, int positionFromHighest,
+                                 MembershipOp op = MembershipOp::Add);
+
+    //! Chord::notes() is lowest-to-highest. Position 1 is the highest pitch;
+    //! equal pitches keep Chord::notes() order so unison position 1 is notes.front().
+    static std::vector<Note*> notesHighestToLowest(const Chord* chord);
+    static bool noteMatchesChordPosition(const Note* note, int positionFromHighest);
 
     //! Parent dropdown values: empty string first ("(none)"), then every visible part
     //! that would not create a parent cycle. Index 0 is always none.
@@ -154,7 +171,8 @@ public:
     Highlight noteHighlight(const Note* note) const;
     bool playbackEngaged() const;
     float otherGainDb() const;
-    void editNote(Note* note);
+    void setEditingHighlights(bool enabled);
+    bool editingHighlights() const { return m_editingHighlights; }
 
     //! True when playback mixing should run for this note. Empty measures are
     //! skipped when onlyAttenuateEmphasizedMeasures is on (O(log n) lookup).
@@ -172,6 +190,7 @@ public:
 
     muse::async::Channel<> changed() const { return m_changed; }
     muse::async::Channel<> nonUndoableChanged() const { return m_nonUndoableChanged; }
+    muse::async::Channel<> highlightsChanged() const { return m_highlightsChanged; }
 
 private:
     const PartRule* findPart(const std::string& id) const;
@@ -187,12 +206,11 @@ private:
     bool isInCheckedUnion(const Note* note) const;
     bool noteManuallyAdded(const Note* note, const std::string& partId) const;
     int resolvedStaffIndex(const Score* score, const PartRule& part) const;
-    int sourceStaffIndex(const Score* score, const PartRule& part) const;
-    int sourceStaffIndex(const Score* score, const PartRule& part, std::unordered_set<std::string>& visiting) const;
-    std::string choosePartForStaff(const Score* score, int staffIndex, const std::string& currentId) const;
     bool wouldCreateCycle(const std::string& childId, const std::string& parentId) const;
     void bindStaffEid(const Score* score, PartRule& part) const;
-    void toggleMembership(PartRule& part, Note* note);
+    void setMembership(PartRule& part, Note* note, bool assign);
+    void applyMembershipOp(const Score* score, PartRule& target, const std::unordered_set<std::string>& sourceEids, MembershipOp op);
+    std::unordered_set<std::string> collectPartNoteEids(const Score* score, const std::string& partId) const;
     void applyNonUndoableChange();
     void commitToScoreUndo(const Score* score, const Document& before, const muse::TranslatableString& actionName);
     void projectNonUndoableFields(Document& snap) const;
@@ -203,8 +221,10 @@ private:
 
     Document m_document;
     muse::ByteArray m_unreadableSidecar;
+    bool m_editingHighlights = false;
     muse::async::Channel<> m_changed;
     muse::async::Channel<> m_nonUndoableChanged;
+    muse::async::Channel<> m_highlightsChanged;
 
     mutable bool m_playbackCacheValid = false;
     mutable const Score* m_playbackCacheScore = nullptr;
